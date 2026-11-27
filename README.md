@@ -1,0 +1,297 @@
+# QR Attendance System
+
+Rotating-QR class attendance for VIT Bhopal, built from the design document in
+`QR_Attendance_System_Design.pdf`.
+
+A teacher opens a session and projects a QR code that **changes every 5 seconds**.
+Students scan it with their phone camera and are marked instantly. Because the
+code is a signed, time-stepped token, a screenshot forwarded to a friend is
+already dead when it arrives.
+
+- **Teacher portal** — create/start/end a session, full-screen rotating QR with a
+  countdown ring, live counter and list, manual add/remove, late cutoff, `.xlsx`
+  export, email report, session history.
+- **Student portal** — Google/institute login, registration number read from the
+  email address by regex, in-browser camera scanner, instant result screens,
+  personal attendance history and percentage.
+- **Honest limits** — rotation defeats photos and delayed forwarding. It cannot
+  stop a friend in the same room scanning for an absent classmate; device binding
+  flags that case for the teacher to review. See *Security* below.
+
+## Stack
+
+| Layer     | Choice                                                        |
+| --------- | ------------------------------------------------------------- |
+| Frontend  | React + TypeScript + Vite + Tailwind, installable PWA         |
+| Backend   | FastAPI (Python 3.11) + SQLAlchemy, Uvicorn                    |
+| Database  | SQLite by default (Postgres in production), `UNIQUE(session, reg)` |
+| Cache     | Redis when `REDIS_URL` is set, otherwise in-process TTL cache  |
+| QR        | `qrcode.react` (SVG) · `@zxing/browser` for scanning           |
+| Export    | `openpyxl`, generated on demand + optional SMTP report        |
+
+## Quick start
+
+```bash
+# 1. Backend
+python -m venv .venv
+.venv/Scripts/activate          # macOS/Linux: source .venv/bin/activate
+pip install -r api/requirements-dev.txt
+
+cp .env.example .env            # optional: edit SECRET_KEY etc.
+
+cd api
+uvicorn app.main:app --reload --host 127.0.0.1 --port 8000
+```
+
+```bash
+# 2. Frontend (either build it, or run the dev server)
+cd web
+bun install            # or npm install
+bun run build          # emits into api/app/static, served by FastAPI
+```
+
+Then open <http://127.0.0.1:8000>. API docs: <http://127.0.0.1:8000/api/docs>.
+
+For frontend hot reload, run `bun run dev` (port 5173) alongside Uvicorn; Vite
+proxies `/api` — including the live WebSocket — to port 8000.
+
+A fresh database is seeded with a demo teacher, two courses and a **150-student
+roster** so the live counter reads `x / 150`. Sign in from the demo buttons:
+
+| Role    | Email                                    |
+| ------- | ---------------------------------------- |
+| Teacher | `prof.sharma@vitbhopal.ac.in`            |
+| Student | `puneet.24BCE10851@vitbhopal.ac.in`      |
+| Student | `rahul.kumar.23BAI10123@vitbhopal.ac.in` |
+
+Local sign-in by email is enabled **only** while `GOOGLE_CLIENT_ID` is empty.
+
+## How the rotating QR works
+
+```
+step = floor(server_time / 5)
+sig  = HMAC-SHA256(session_secret, "<session_id>.<step>")[:16]
+QR   = "ATT1.<session_id>.<step>.<sig>"
+```
+
+- `session_secret` is generated per session and never leaves the server.
+- A token is accepted for the current step **and the previous one** → 5–10 s of
+  validity, absorbing camera focus and network latency.
+- Only server time is used; phone clocks are ignored.
+- Signatures are compared with `hmac.compare_digest` (constant time).
+- The token is deliberately *not* single-use: 150 students scan the same code.
+  Uniqueness is enforced per `(session_id, reg_no)` instead.
+
+Verification needs no database read (the session snapshot is cached), so 150
+simultaneous scans are cheap: the design target is p95 < 300 ms and exactly 150
+rows. The scan endpoint is `POST /api/scan` with an idempotent
+`INSERT ... ON CONFLICT (session_id, reg_no) DO NOTHING`.
+
+## Registration number regex
+
+```
+EMAIL_RE = ^[a-z][a-z._-]*?\.(\d{2}[a-z]{3}\d{4,5})@vitbhopal\.ac\.in$   (case-insensitive)
+REG_RE   = ^\d{2}[A-Z]{3}\d{4,5}$
+```
+
+`puneet.24BCE10851@vitbhopal.ac.in` → `24BCE10851`. The whole string is anchored,
+so `...@vitbhopal.ac.in.evil.com`, a missing `@`, a wrong domain or too few digits
+are all rejected instead of guessed. The extracted value must also match the
+signed-in account *and* exist on the course roster before a scan is accepted.
+
+## API
+
+| Method | Endpoint                        | Role    | Purpose                                  |
+| ------ | ------------------------------- | ------- | ---------------------------------------- |
+| GET    | `/api/config`                   | any     | Login screen configuration               |
+| POST   | `/api/auth/google`              | any     | Verify Google ID token, enforce domain   |
+| POST   | `/api/auth/dev`                 | any     | Local sign-in while Google is unset      |
+| GET    | `/api/me`                       | any     | Current user                             |
+| GET    | `/api/courses`                  | teacher | Courses + roster size                    |
+| POST   | `/api/sessions`                 | teacher | Create + start a session                 |
+| GET    | `/api/sessions`                 | teacher | Session history                          |
+| GET    | `/api/sessions/{id}`            | teacher | Detail + attendance rows                 |
+| GET    | `/api/sessions/{id}/qr`         | teacher | Current token, `scan_url`, `expires_in_ms` |
+| POST   | `/api/sessions/{id}/end`        | teacher | Close session, export + email report     |
+| GET    | `/api/sessions/{id}/attendance` | teacher | Counter snapshot (polling fallback)      |
+| GET    | `/api/sessions/{id}/scan-log`   | teacher | Audit trail of scan attempts             |
+| POST   | `/api/sessions/{id}/manual`     | teacher | Manual add/remove (audited)              |
+| GET    | `/api/sessions/{id}/export.xlsx`| teacher | Download the workbook                    |
+| WS     | `/api/sessions/{id}/live`       | teacher | Pushes counter + list when it changes    |
+| POST   | `/api/scan`                     | student | `{token, reg_no, device_id}` → idempotent |
+| GET    | `/api/me/attendance`            | student | History + percentage per course          |
+
+Errors are meaningful on purpose: `410` expired QR (the app keeps scanning),
+`403` reg-number mismatch / not enrolled, `409` session ended, `429` rate limited.
+
+## Testing
+
+```bash
+cd api
+../.venv/Scripts/python.exe -m pytest      # macOS/Linux: ../.venv/bin/python -m pytest
+```
+
+- `test_regex.py` — the full matrix from the design document (accepted and rejected).
+- `test_qr_token.py` — current, previous, expired, tampered, wrong session, forged prefix.
+- `test_scan_flow.py` — end-to-end: present, duplicate, expired, forged, wrong reg,
+  off-roster, late cutoff, ended session, manual override, export, audit log,
+  role separation, student history.
+- `test_load.py` — starts a real Uvicorn server, fires **150 concurrent scans**
+  and asserts zero failures and exactly 150 rows; a 12-request retry burst must
+  still leave one row.
+
+## Configuration
+
+All settings are environment variables (see `.env.example`). The ones that matter:
+
+| Variable                | Default                      | Notes                                        |
+| ----------------------- | ---------------------------- | -------------------------------------------- |
+| `DATABASE_URL`          | SQLite in the repo root      | Use `postgresql+psycopg://…` in production   |
+| `SECRET_KEY`            | insecure dev value           | **Set this before deploying**                |
+| `REDIS_URL`             | unset (memory cache)         | Set for multi-worker deployments             |
+| `GOOGLE_CLIENT_ID`      | unset                        | Blank ⇒ local demo sign-in                   |
+| `ALLOWED_DOMAIN`        | `vitbhopal.ac.in`            | Only institute accounts may sign in          |
+| `TEACHER_EMAILS`        | `prof.sharma@vitbhopal.ac.in`| Comma-separated; these accounts get `/teacher` |
+| `PUBLIC_BASE_URL`       | unset (request origin)       | Origin inside the scanned QR link — must be reachable by phones |
+| `QR_STEP_SECONDS`       | `5`                          | QR rotation period                           |
+| `QR_VALID_STEPS`        | `2`                          | Current + previous step                      |
+| `LATE_AFTER_MINUTES`    | `10`                         | Default cutoff, overridable per session      |
+| `SMTP_*`, `EMAIL_FROM`  | unset                        | Enables the email report; export works regardless |
+
+### Google sign-in
+
+1. Create an OAuth **Web** client in Google Cloud, authorised origin
+   `http://127.0.0.1:8000` (and your deployed HTTPS origin).
+2. Put the client id in `GOOGLE_CLIENT_ID`. `DEV_AUTH` then defaults to off.
+3. Roles: an email in `TEACHER_EMAILS` becomes a teacher; an email matching the
+   registration regex becomes a student; anything else is refused.
+
+## Scanning from a phone (why `localhost` does nothing)
+
+The QR encodes a **link**, `https://<origin>/s/ATT1.<session>.<step>.<sig>`, so
+any phone camera app opens the attendance page and marks the student — no app,
+and no camera permission. That link is built from `PUBLIC_BASE_URL`, or from the
+origin the teacher's browser used when that variable is unset.
+
+That is why scanning against a laptop does nothing:
+
+| What you open on the laptop | What the phone gets | Result |
+| --------------------------- | ------------------- | ------ |
+| `http://127.0.0.1:8000`     | `http://127.0.0.1:8000/s/…` | Phone's *own* loopback — nothing there. The projector shows an amber warning. |
+| `http://192.168.1.5:8000`   | `http://192.168.1.5:8000/s/…` | Works on the same Wi-Fi, **but** the in-app camera stays blocked (browsers only allow cameras on `https://` or `localhost`). |
+| `https://….ngrok-free.app`  | `https://…/s/…`    | Works everywhere, including the in-app scanner. |
+
+So you do **not** have to deploy to test on real phones — any reachable HTTPS
+origin will do. Pick one:
+
+```bash
+# A. Tunnel to the running local server (easiest, HTTPS included)
+cloudflared tunnel --url http://127.0.0.1:8000     # or: ngrok http 8000
+# copy the https URL it prints into .env
+#   PUBLIC_BASE_URL=https://that-url
+# then restart uvicorn
+
+# B. Same Wi-Fi, no tunnel — the link flow still works, the camera does not
+PUBLIC_BASE_URL=http://192.168.1.5:8000 uvicorn app.main:app --host 0.0.0.0 --port 8000
+# find the address with: ipconfig   (Windows) / ifconfig | grep inet (macOS/Linux)
+# Windows will ask to allow Python through the firewall the first time
+
+# C. Deploy (see below) and set PUBLIC_BASE_URL to the deployed https URL
+```
+
+Notes:
+
+- Every code is valid for 5–10 s only. A student's *first* visit on a cold cache
+  can lose that race; ask them to open the app once before class (it installs
+  as a PWA), and scanning is instant afterwards. Expiry shows a clear message
+  instead of a silent failure.
+- Sign-in persists for a week per phone, so the link is a single tap in class.
+- If the phone opens the link while a teacher account is signed in, it is sent
+  to the teacher portal instead — use a student account on student phones.
+
+## Deploying to Render
+
+`render.yaml` is a Render Blueprint: it creates one Python web service and a
+Postgres database, and needs no Docker step.
+
+1. Push this folder to a GitHub repository.
+2. Render dashboard → **New → Blueprint** → pick the repository → **Apply**.
+   Render runs `scripts/render-build.sh`, which installs Bun, builds the React
+   app into `api/app/static` and installs `api/requirements.txt`, then starts
+   `uvicorn app.main:app` on Render's `$PORT`.
+3. Done. Render generates `SECRET_KEY`, injects `DATABASE_URL` from the database
+   it creates, and `PUBLIC_BASE_URL` falls back to Render's own
+   `https://<service>.onrender.com` — so the QR code already encodes a link
+   phones can open. Set `PUBLIC_BASE_URL` yourself only for a custom domain.
+
+Worth knowing on the free plan:
+
+- The service sleeps after ~15 minutes idle; the next request takes 30–60 s to
+  wake it. Open the app once before class so students never see that delay.
+- Free Postgres is deleted 30 days after creation unless upgraded.
+- Keep **one** Uvicorn worker (the start command does): the live counter uses
+  in-process WebSocket fan-out, so a second worker would split the classroom.
+- Render terminates TLS, so the in-app camera scanner works without any extra
+  setup, and `--proxy-headers` keeps request URLs https.
+
+On any other Python host, build the frontend once and serve a single process:
+
+```bash
+cd web && bun install && bun run build && cd ..
+cd api && uvicorn app.main:app --host 0.0.0.0 --port ${PORT:-8000} --proxy-headers
+```
+
+Set `DATABASE_URL` (Postgres), `SECRET_KEY` and `GOOGLE_CLIENT_ID` there.
+**HTTPS is mandatory** — browsers refuse camera access on plain HTTP outside
+localhost.
+
+## Security notes
+
+- Only institute-domain accounts can sign in; the registration number always
+  comes from the authenticated email, never from the client.
+- Device binding: a device that marks two different students in one session is
+  recorded and flagged for review (soft check, never a silent block).
+- Every scan attempt — accepted, expired, forged, off-roster — is written to
+  `scan_log`.
+- Per-user and per-IP rate limits protect `/api/scan`; `/api/sessions/{id}/qr`
+  and the live socket are teacher-only.
+- Session JWTs live in `localStorage`. That keeps the API stateless; if you need
+  stronger XSS resistance, move to httpOnly cookies plus CSRF tokens.
+- The rotating QR does not stop a classmate in the same room scanning for an
+  absent friend, or a live video stream of the projector. The layered flags make
+  it impractical rather than impossible — the realistic goal from the design doc.
+
+## Project layout
+
+```
+api/
+  app/
+    main.py           FastAPI app, SPA fallback, startup seeding
+    config.py         environment settings
+    models.py         users, courses, enrollments, class_sessions, attendance, scan_log
+    auth.py           Google/dev identity, JWT, role guards
+    qr_token.py       rotating HMAC token make/verify
+    regex_utils.py    institute email → registration number
+    session_cache.py  cached session snapshot for the hot path
+    ratelimit.py      per-user / per-IP counters
+    export.py         openpyxl workbook builder
+    mailer.py         optional SMTP report
+    seed.py           demo teacher, courses, 150-student roster
+    routes/           auth, sessions (+ WebSocket, export, manual), scan, me
+    tests/            regex, token, end-to-end, 150-concurrent-load
+web/
+  src/
+    pages/            Login, TeacherHome, TeacherSession, ScanPage, MyAttendance
+    components/       Shell, QrDisplay, Scanner, ui primitives
+    api.ts auth.tsx hooks.ts types.ts
+```
+
+## Known scope limits
+
+- The admin portal (CSV roster upload, teacher assignment, device reset) is the
+  "later" phase in the design doc and is not implemented; rosters live in the
+  database (seeded here, or via CSV import at the SQL layer).
+- The end-of-session email report is sent only when SMTP is configured; the
+  download always works.
+- Excel export is generated per request rather than by a separate worker process;
+  at one class per minute this is far cheaper than running a queue.

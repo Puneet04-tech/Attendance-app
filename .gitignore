@@ -1,0 +1,30 @@
+# Python
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.egg-info/
+
+# Local data / secrets
+.env
+.env.local
+*.db
+*.db-wal
+*.db-shm
+
+# Frontend
+node_modules/
+web/dist/
+api/app/static/
+
+# OS / editors
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+
+# Runtime logs
+*.log
+
+# Local agent state
+.freebuff/

@@ -1,0 +1,34 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html {
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+  }
+}
+
+/* Countdown ring beside the rotating QR (r = 18 -> circumference 113.1). */
+@keyframes ring-sm-expire {
+  from {
+    stroke-dashoffset: 0;
+  }
+  to {
+    stroke-dashoffset: 113.1;
+  }
+}
+
+.ring-sm {
+  animation-name: ring-sm-expire;
+  animation-timing-function: linear;
+  animation-fill-mode: forwards;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ring-sm {
+    animation: none;
+  }
+}
