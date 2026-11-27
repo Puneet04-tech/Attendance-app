@@ -23,16 +23,16 @@ from fastapi.responses import Response
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from ..auth import require_teacher, user_from_token
+from ..auth import pretty_name, require_teacher, user_from_token
 from ..config import settings
 from ..db import SessionLocal, get_db
 from ..export import build_xlsx, export_filename
 from ..mailer import report_body, send_report
-from ..models import Attendance, ClassSession, Course, Enrollment, ScanLog, User, utcnow
+from ..models import Attendance, ClassSession, Course, Enrollment, ScanLog, SessionRoster, User, utcnow
 from ..qr_token import token_payload
 from ..ratelimit import enforce
-from ..regex_utils import normalise_reg_no
-from ..schemas import ManualAttendanceIn, SessionCreateIn
+from ..regex_utils import normalise_reg_no, split_student_refs
+from ..schemas import CourseCreateIn, ManualAttendanceIn, SessionCreateIn, StudentsIn
 from ..serializers import attendance_counts, attendance_rows, course_out, session_out
 from ..session_cache import invalidate
 
@@ -69,8 +69,136 @@ def _send_report_task(session_id: str, to_email: str) -> None:
         db.close()
 
 
+def _sync_students(db: Session, course: Course, refs: list[dict], commit: bool = True) -> dict:
+    """Create missing accounts and put every listed student on the course roster.
+
+    A pasted address may be new (the student has never signed in) or already
+    known. Either way the student ends up enrolled and able to mark, because
+    the teacher has just told us they belong to this subject.
+    """
+    added = known = enrolled = 0
+    conflicts: list[str] = []
+    for ref in refs:
+        reg_no = ref["reg_no"]
+        email = ref["email"]
+        student: User | None = None
+        if email:
+            student = db.query(User).filter(func.lower(User.email) == email).first()
+            if student is None:
+                taken = db.query(User).filter(User.reg_no == reg_no).first()
+                if taken is not None:
+                    conflicts.append(f"{reg_no} is already linked to {taken.email}")
+                    continue
+                db.add(
+                    User(email=email, name=pretty_name(email), role="student", reg_no=reg_no)
+                )
+                db.flush()
+                added += 1
+            else:
+                known += 1
+        else:
+            student = db.query(User).filter(User.reg_no == reg_no).first()
+            if student is None:
+                conflicts.append(f"{reg_no} has no account — paste the student's email")
+                continue
+            known += 1
+
+        on_roster = (
+            db.query(Enrollment)
+            .filter(Enrollment.course_id == course.id, Enrollment.reg_no == reg_no)
+            .first()
+        )
+        if on_roster is None:
+            db.add(Enrollment(course_id=course.id, reg_no=reg_no))
+            enrolled += 1
+
+    if commit:
+        db.commit()
+    return {
+        "added": added,
+        "already_known": known,
+        "enrolled": enrolled,
+        "invalid": [],
+        "conflicts": conflicts,
+    }
+
+
+def _replace_slot_roster(
+    db: Session, session: ClassSession, refs: list[dict], commit: bool = True
+) -> int:
+    """Replace the students allowed to mark in this one slot."""
+    db.query(SessionRoster).filter(SessionRoster.session_id == session.id).delete(
+        synchronize_session=False
+    )
+    seen: set[str] = set()
+    for ref in refs:
+        reg_no = ref["reg_no"]
+        if reg_no in seen:
+            continue
+        seen.add(reg_no)
+        db.add(SessionRoster(session_id=session.id, reg_no=reg_no))
+    if commit:
+        db.commit()
+    invalidate(session.id)
+    return len(seen)
+
+
 # ------------------------------------------------------------------------- courses
+@router.post("/courses", status_code=status.HTTP_201_CREATED)
+def create_course(
+    body: CourseCreateIn,
+    user: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+) -> dict:
+    """A teacher opens a subject, so no admin has to exist first."""
+    code = body.code.strip().upper()
+    title = body.title.strip()
+    if not code or not title:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Code and title are required")
+    existing = db.query(Course).filter(func.upper(Course.code) == code).first()
+    if existing is not None:
+        raise HTTPException(status.HTTP_409_CONFLICT, f"Subject {code} already exists")
+
+    course = Course(code=code, title=title, teacher_id=user.id)
+    db.add(course)
+    db.commit()
+    db.refresh(course)
+    return course_out(db, course, 0)
+
+
+@router.post("/courses/{course_id}/students")
+def add_students(
+    course_id: int,
+    body: StudentsIn,
+    user: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Add students to a subject by email (or registration number).
+
+    Missing accounts are created here; any case spelling of an address or a
+    registration number refers to the same student.
+    """
+    course = db.get(Course, course_id)
+    if course is None or course.teacher_id != user.id:
+        raise HTTPException(status.HTTP_404_NOT_FOUND, "Course not found")
+
+    refs, rejected = split_student_refs(body.students, settings.allowed_domain)
+    if not refs and not rejected:
+        raise HTTPException(status.HTTP_422_UNPROCESSABLE_ENTITY, "Paste at least one student email")
+
+    summary = _sync_students(db, course, refs)
+    summary["invalid"] = rejected
+    summary["total_on_roster"] = int(
+        db.query(func.count(Enrollment.reg_no))
+        .filter(Enrollment.course_id == course.id)
+        .scalar()
+        or 0
+    )
+    return summary
+
+
 @router.get("/courses")
+
 def list_courses(user: User = Depends(require_teacher), db: Session = Depends(get_db)) -> list[dict]:
     courses = (
         db.query(Course)
@@ -124,10 +252,44 @@ def create_session(
         ),
     )
     db.add(sess)
+    db.flush()
+
+    # A slot may be started from an uploaded list of students: those accounts
+    # are created (and enrolled) if needed, and only they can be marked.
+    if body.roster:
+        refs, _rejected = split_student_refs(body.roster, settings.allowed_domain)
+        if refs:
+            _sync_students(db, course, refs, commit=False)
+            _replace_slot_roster(db, sess, refs, commit=False)
+
     db.commit()
     db.refresh(sess)
     invalidate(sess.id)
     return session_out(db, sess, course)
+
+
+@router.post("/sessions/{session_id}/roster")
+def set_session_roster(
+    session_id: str,
+    body: StudentsIn,
+    user: User = Depends(require_teacher),
+    db: Session = Depends(get_db),
+) -> dict:
+    """Replace the slot's student list; an empty list falls back to the course."""
+    sess = _owned_session(db, session_id, user)
+    course = db.get(Course, sess.course_id)
+    refs, rejected = split_student_refs(body.students, settings.allowed_domain)
+    if refs:
+        if course is not None:
+            _sync_students(db, course, refs)
+        _replace_slot_roster(db, sess, refs)
+    else:
+        _replace_slot_roster(db, sess, [])
+
+    payload = session_out(db, sess)
+    payload["attendance"] = attendance_rows(db, sess.id)
+    payload["invalid"] = rejected
+    return payload
 
 
 @router.get("/sessions")
@@ -270,6 +432,13 @@ def manual_attendance(
                 .filter(Enrollment.course_id == sess.course_id, Enrollment.reg_no == reg_no)
                 .first()
             )
+            slot = {
+                row
+                for (row,) in db.query(SessionRoster.reg_no)
+                .filter(SessionRoster.session_id == sess.id)
+                .all()
+            }
+            allowed = reg_no in slot if slot else enrolled is not None
             db.add(
                 Attendance(
                     session_id=sess.id,
@@ -278,7 +447,7 @@ def manual_attendance(
                     status="present",
                     method="manual",
                     user_agent=f"teacher:{user.email}",
-                    flagged=enrolled is None,
+                    flagged=not allowed,
                 )
             )
             db.add(
@@ -287,7 +456,7 @@ def manual_attendance(
                     user_id=user.id,
                     reg_no=reg_no,
                     result="present",
-                    reason="manual add by teacher" + ("" if enrolled else " (not on roster)"),
+                    reason="manual add by teacher" + ("" if allowed else " (not on this list)"),
                 )
             )
             db.commit()

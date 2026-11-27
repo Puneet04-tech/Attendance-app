@@ -40,10 +40,21 @@ export interface SessionSummary {
   ended_at: string | null;
   late_after_minutes: number;
   enrolled: number;
+  /** True when `enrolled` is the uploaded slot list rather than the course. */
+  slot_roster: boolean;
   present: number;
   late: number;
   marked: number;
   flagged: number;
+}
+
+export interface StudentImport {
+  added: number;
+  already_known: number;
+  enrolled: number;
+  total_on_roster: number;
+  invalid: string[];
+  conflicts: string[];
 }
 
 export interface AttendanceRow {

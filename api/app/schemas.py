@@ -13,9 +13,22 @@ class DevLoginIn(BaseModel):
     email: str = Field(min_length=3, max_length=255)
 
 
+class CourseCreateIn(BaseModel):
+    code: str = Field(min_length=2, max_length=32)
+    title: str = Field(min_length=2, max_length=255)
+
+
+class StudentsIn(BaseModel):
+    """Emails and/or registration numbers pasted by the teacher."""
+
+    students: list[str] = Field(default_factory=list, max_length=2000)
+
+
 class SessionCreateIn(BaseModel):
     course_id: int
     late_after_minutes: int | None = Field(default=None, ge=0, le=240)
+    # Students listed for this one slot. Omit (or leave empty) for the whole class.
+    roster: list[str] | None = Field(default=None, max_length=2000)
 
 
 class ScanIn(BaseModel):

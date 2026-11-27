@@ -7,7 +7,7 @@ import json
 from sqlalchemy.orm import Session
 
 from .cache import get_cache
-from .models import ClassSession, to_epoch, to_iso
+from .models import ClassSession, SessionRoster, to_epoch, to_iso
 
 TTL_SECONDS = 10
 
@@ -38,6 +38,13 @@ def session_snapshot(db: Session, session_id: str) -> dict | None:
         "started_ts": to_epoch(sess.started_at),
         "started_at": to_iso(sess.started_at),
         "late_after_minutes": sess.late_after_minutes,
+        # Empty means "the whole course roster"; a list restricts the slot.
+        "roster": [
+            reg_no
+            for (reg_no,) in db.query(SessionRoster.reg_no)
+            .filter(SessionRoster.session_id == sess.id)
+            .all()
+        ],
     }
     cache.set(_key(session_id), json.dumps(snapshot), TTL_SECONDS)
     return snapshot

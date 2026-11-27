@@ -5,7 +5,7 @@ from __future__ import annotations
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
-from .models import Attendance, ClassSession, Course, Enrollment, User, to_iso
+from .models import Attendance, ClassSession, Course, Enrollment, SessionRoster, User, to_iso
 
 
 def user_out(user: User) -> dict:
@@ -91,12 +91,22 @@ def session_out(
     with_rows: bool = False,
 ) -> dict:
     course = course or db.get(Course, session.course_id)
-    enrolled = (
-        db.query(func.count(Enrollment.reg_no))
-        .filter(Enrollment.course_id == session.course_id)
+    slot_size = (
+        db.query(func.count(SessionRoster.reg_no))
+        .filter(SessionRoster.session_id == session.id)
         .scalar()
         or 0
     )
+    if slot_size:
+        # The lesson was started from an uploaded list: that is the denominator.
+        enrolled = int(slot_size)
+    else:
+        enrolled = (
+            db.query(func.count(Enrollment.reg_no))
+            .filter(Enrollment.course_id == session.course_id)
+            .scalar()
+            or 0
+        )
     payload = {
         "id": session.id,
         "course_id": session.course_id,
@@ -107,6 +117,8 @@ def session_out(
         "ended_at": to_iso(session.ended_at),
         "late_after_minutes": session.late_after_minutes,
         "enrolled": int(enrolled),
+        # True when the count above is the uploaded slot list, not the course.
+        "slot_roster": bool(slot_size),
         **attendance_counts(db, session.id),
     }
     if with_rows:

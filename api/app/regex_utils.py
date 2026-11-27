@@ -2,17 +2,27 @@
 
 Registration numbers are derived from the authenticated email address and
 validated again when a student types one in by hand.
+
+Emails arrive in every case spelling the institute uses — ``24bce10851``,
+``24BCE10851``, ``Puneet.24BCE10851@VITBHOPAL.AC.IN`` — so the address is
+always lower-cased and the registration number always upper-cased. A student
+is one person, never two rows that differ only by case.
 """
 
 from __future__ import annotations
 
 import re
 
-# name part (may contain dots) . registration-number @ institute domain
+# name part (may contain dots) . registration-number @ institute domain.
+# Matching is case-insensitive: 24bce10851, 24BCE10851 and Puneet.24BCE10851
+# are one student.
 EMAIL_RE = re.compile(r"^[a-z][a-z._-]*?\.(\d{2}[a-z]{3}\d{4,5})@vitbhopal\.ac\.in$", re.I)
 
-# 2 digits (admission year) + 3 letters (branch) + 4-5 digits (serial)
+# A registration number on its own, as typed or pasted.
 REG_RE = re.compile(r"^\d{2}[A-Z]{3}\d{4,5}$")
+
+# Separators used when a teacher pastes a list out of Excel or a mail client.
+_SEPARATORS = re.compile(r"[\s,;]+")
 
 
 def extract_reg_no(email: str) -> str | None:
@@ -33,3 +43,54 @@ def normalise_reg_no(reg_no: str) -> str | None:
 
 def is_institute_email(email: str, domain: str = "vitbhopal.ac.in") -> bool:
     return email.strip().lower().endswith("@" + domain.lower())
+
+
+def parse_student_ref(value: str, domain: str = "vitbhopal.ac.in") -> dict | None:
+    """Read one pasted entry: an institute email or a bare registration number.
+
+    Returns ``{"email": <lower-case address or None>, "reg_no": <upper-case>}``,
+    or ``None`` when the entry is neither.
+    """
+    if not value:
+        return None
+    candidate = value.strip().strip("<>()[]\"'").lower()
+    if not candidate:
+        return None
+    if "@" in candidate:
+        if not candidate.endswith("@" + domain.lower()):
+            return None
+        # The address keeps its meaning in any case; the registration number
+        # is stored upper-case so a list can never hold the same student twice.
+        reg_no = extract_reg_no(candidate)
+        if reg_no is None:
+            return None
+        return {"email": candidate, "reg_no": reg_no}
+    reg_no = normalise_reg_no(candidate)
+    if reg_no is None:
+        return None
+    return {"email": None, "reg_no": reg_no}
+
+
+def split_student_refs(chunks: list[str], domain: str = "vitbhopal.ac.in") -> tuple[list[dict], list[str]]:
+    """Parse pasted text into student references, keeping the first per person.
+
+    Returns ``(refs, rejected)`` where ``rejected`` holds the raw entries that
+    were not an institute email or a registration number.
+    """
+    refs: dict[str, dict] = {}
+    rejected: list[str] = []
+    for chunk in chunks:
+        for part in _SEPARATORS.split(chunk or ""):
+            entry = part.strip()
+            if not entry:
+                continue
+            parsed = parse_student_ref(entry, domain)
+            if parsed is None:
+                rejected.append(entry)
+                continue
+            reg_no = parsed["reg_no"]
+            known = refs.get(reg_no)
+            # Keep an email if any duplicate spelling of the same student has one.
+            if known is None or (known["email"] is None and parsed["email"]):
+                refs[reg_no] = parsed
+    return list(refs.values()), rejected

@@ -213,7 +213,12 @@ export default function TeacherSession() {
 
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            <Stat label="Marked" value={`${session.marked}/${session.enrolled}`} hint={`${percentage}% of roster`} tone="good" />
+            <Stat
+              label="Marked"
+              value={`${session.marked}/${session.enrolled}`}
+              hint={`${percentage}% of ${session.slot_roster ? "this slot's list" : "roster"}`}
+              tone="good"
+            />
             <Stat label="Present" value={session.present} />
             <Stat label="Late" value={session.late} tone="warn" />
             <Stat label="Flagged" value={session.flagged} tone={session.flagged ? "bad" : "default"} hint="shared device" />

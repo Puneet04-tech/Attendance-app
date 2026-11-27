@@ -140,15 +140,27 @@ def scan(
             "Registration number does not match your account",
         )
 
-    enrolled = (
-        db.query(Enrollment)
-        .filter(Enrollment.course_id == snapshot["course_id"], Enrollment.reg_no == account_reg)
-        .first()
-    )
-    if enrolled is None:
-        _log(db, session_id=session_id, user_id=user.id, reg_no=account_reg, result="rejected", reason="not_enrolled", ip=ip)
-        db.commit()
-        raise HTTPException(status.HTTP_403_FORBIDDEN, "Not enrolled in this course")
+    # A teacher can list the students for one slot; that list is authoritative
+    # for the lesson. Without a list the whole course roster applies.
+    roster = snapshot.get("roster") or []
+    if roster:
+        if account_reg not in roster:
+            _log(db, session_id=session_id, user_id=user.id, reg_no=account_reg, result="rejected", reason="not_in_slot", ip=ip)
+            db.commit()
+            raise HTTPException(
+                status.HTTP_403_FORBIDDEN,
+                "Your email is not on the student list for this class",
+            )
+    else:
+        enrolled = (
+            db.query(Enrollment)
+            .filter(Enrollment.course_id == snapshot["course_id"], Enrollment.reg_no == account_reg)
+            .first()
+        )
+        if enrolled is None:
+            _log(db, session_id=session_id, user_id=user.id, reg_no=account_reg, result="rejected", reason="not_enrolled", ip=ip)
+            db.commit()
+            raise HTTPException(status.HTTP_403_FORBIDDEN, "Not enrolled in this course")
 
     now_ts = time.time()
     late_after = snapshot["late_after_minutes"] * 60

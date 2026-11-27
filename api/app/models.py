@@ -64,6 +64,23 @@ class Enrollment(Base):
     reg_no = Column(String(32), primary_key=True)
 
 
+class SessionRoster(Base):
+    """Students the teacher listed for one class slot.
+
+    When a lesson's slot has rows here, only these registration numbers may be
+    marked for that lesson; without rows the whole course roster applies.
+    """
+
+    __tablename__ = "session_roster"
+
+    session_id = Column(
+        String(36),
+        ForeignKey("class_sessions.id", ondelete="CASCADE"),
+        primary_key=True,
+    )
+    reg_no = Column(String(32), primary_key=True)
+
+
 class ClassSession(Base):
     __tablename__ = "class_sessions"
 
