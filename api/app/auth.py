@@ -13,7 +13,7 @@ from sqlalchemy.orm import Session
 from .config import settings
 from .db import get_db
 from .models import User
-from .regex_utils import extract_reg_no
+from .regex_utils import extract_emp_id, extract_reg_no, normalise_emp_id
 
 ALGORITHM = "HS256"
 _bearer = HTTPBearer(auto_error=False)
@@ -112,8 +112,13 @@ def pretty_name(email: str) -> str:
     return " ".join(cleaned) or local
 
 
-def ensure_user(db: Session, email: str, name: str = "") -> User:
-    """Create or refresh the account for a verified institute email address."""
+def ensure_user(db: Session, email: str, name: str = "", emp_id: str = "") -> User:
+    """Create or refresh the account for a verified institute email address.
+
+    A teacher is identified by an employee ID (100xxx), the way a student is
+    identified by a registration number: either the address carries it
+    (``prof.patel.100675@vitbhopal.ac.in``) or it is typed in at sign-in.
+    """
     email = email.strip().lower()
     if not email.endswith("@" + settings.allowed_domain):
         raise HTTPException(
@@ -121,18 +126,64 @@ def ensure_user(db: Session, email: str, name: str = "") -> User:
             f"Only @{settings.allowed_domain} accounts can sign in",
         )
 
+    supplied_emp: str | None = None
+    if emp_id and emp_id.strip():
+        supplied_emp = normalise_emp_id(emp_id)
+        if supplied_emp is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Employee ID must be 100 followed by three digits, e.g. 100675",
+            )
+
+    reg_no = extract_reg_no(email)
+    account_emp = extract_emp_id(email) or supplied_emp
+    if reg_no and account_emp:
+        raise HTTPException(
+            status.HTTP_422_UNPROCESSABLE_ENTITY,
+            "That is a student registration number, not an employee ID",
+        )
+
     # Emails are stored lower-case, but a legacy row may not be: match either way.
     existing = db.query(User).filter(func.lower(User.email) == email).first()
     if existing is not None:
+        changed = False
         if name and existing.name != name:
             existing.name = name
+            changed = True
+        if account_emp and existing.emp_id != account_emp:
+            if existing.emp_id:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"This account is linked to employee ID {existing.emp_id}",
+                )
+            taken = db.query(User).filter(User.emp_id == account_emp).first()
+            if taken is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"Employee ID {account_emp} is already linked to {taken.email}",
+                )
+            existing.emp_id = account_emp
+            changed = True
+        if changed:
             db.commit()
             db.refresh(existing)
         return existing
 
-    reg_no = extract_reg_no(email)
-    if email in settings.teacher_emails:
-        user = User(email=email, name=name or pretty_name(email), role="teacher", reg_no=None)
+    if account_emp or email in settings.teacher_emails:
+        if account_emp:
+            taken = db.query(User).filter(User.emp_id == account_emp).first()
+            if taken is not None:
+                raise HTTPException(
+                    status.HTTP_409_CONFLICT,
+                    f"Employee ID {account_emp} is already linked to {taken.email}",
+                )
+        user = User(
+            email=email,
+            name=name or pretty_name(email),
+            role="teacher",
+            reg_no=None,
+            emp_id=account_emp,
+        )
     elif reg_no:
         clash = db.query(User).filter(User.reg_no == reg_no).first()
         if clash is not None:
@@ -144,7 +195,9 @@ def ensure_user(db: Session, email: str, name: str = "") -> User:
     else:
         raise HTTPException(
             status.HTTP_403_FORBIDDEN,
-            "Your email does not contain a registration number. Ask an admin to add you.",
+            "This email has no registration number or employee ID. Students sign in with "
+            "their registration number in the address; teachers need their employee ID "
+            "(100xxx), either in the address or entered on the teacher console.",
         )
 
     db.add(user)

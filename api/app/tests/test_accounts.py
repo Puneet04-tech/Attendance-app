@@ -11,7 +11,8 @@ from .conftest import auth_headers, login
 
 
 def _teacher_email() -> str:
-    return f"colleague.{random.randint(100000, 999999)}@vitbhopal.ac.in"
+    """A teacher address that carries the employee ID, as the institute issues it."""
+    return f"colleague.100{random.randint(100, 999)}@vitbhopal.ac.in"
 
 
 def _student_email(reg_no: str) -> str:
@@ -140,6 +141,35 @@ def test_only_teachers_can_create_accounts(client, student_headers):
         ).status_code
         == 401
     )
+
+
+def test_teacher_account_can_be_created_with_an_employee_id(client, teacher_headers):
+    email = f"prof.mehta{random.randint(1000, 9999)}@vitbhopal.ac.in"
+    eid = f"100{random.randint(100, 999)}"
+
+    created = client.post(
+        "/api/accounts",
+        headers=teacher_headers,
+        json={"email": email, "role": "teacher", "emp_id": eid},
+    )
+    assert created.status_code == 201, created.text
+    assert created.json()["emp_id"] == eid
+
+    signed = client.post("/api/auth/dev", json={"email": email, "emp_id": eid})
+    assert signed.status_code == 200, signed.text
+    assert signed.json()["user"]["role"] == "teacher"
+
+    # A teacher address with no employee ID anywhere cannot be created.
+    missing = client.post(
+        "/api/accounts",
+        headers=teacher_headers,
+        json={"email": f"prof.solo{random.randint(1000, 9999)}@vitbhopal.ac.in", "role": "teacher"},
+    )
+    assert missing.status_code == 422
+    assert "employee ID" in missing.json()["detail"]
+
+    listed = client.get("/api/accounts", headers=teacher_headers).json()
+    assert any(account["emp_id"] == eid for account in listed["teachers"])
 
 
 def test_account_list_shows_teachers_and_roster_students(client, teacher_headers):

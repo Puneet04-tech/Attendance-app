@@ -4,6 +4,8 @@ export interface User {
   name: string;
   role: "student" | "teacher" | "admin";
   reg_no: string | null;
+  /** Teacher employee ID (100xxx); null for students. */
+  emp_id: string | null;
 }
 
 export interface DemoAccount {

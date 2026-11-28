@@ -5,7 +5,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import create_engine, event
+from sqlalchemy import create_engine, event, inspect
 from sqlalchemy.orm import Session, declarative_base, sessionmaker
 
 from .config import settings
@@ -77,6 +77,25 @@ def session_scope() -> Iterator[Session]:
         db.close()
 
 
+def _add_emp_id_column() -> None:
+    """Add ``users.emp_id`` to a database created before employee IDs existed.
+
+    ``create_all`` only creates missing tables, so an existing deployment needs
+    this one additive statement. It is idempotent and works on SQLite and
+    PostgreSQL alike.
+    """
+    inspector = inspect(engine)
+    if "users" not in inspector.get_table_names():
+        return
+    if "emp_id" in {column["name"] for column in inspector.get_columns("users")}:
+        return
+    with engine.begin() as connection:
+        connection.exec_driver_sql("ALTER TABLE users ADD COLUMN emp_id VARCHAR(16)")
+        connection.exec_driver_sql(
+            "CREATE UNIQUE INDEX IF NOT EXISTS ix_users_emp_id ON users (emp_id)"
+        )
+
+
 def init_db() -> None:
     from . import models  # noqa: F401  (registers the mappers)
 
@@ -84,3 +103,4 @@ def init_db() -> None:
         with engine.begin() as connection:
             connection.exec_driver_sql("PRAGMA journal_mode=WAL")
     Base.metadata.create_all(bind=engine)
+    _add_emp_id_column()

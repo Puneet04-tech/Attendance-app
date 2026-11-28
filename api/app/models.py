@@ -43,6 +43,8 @@ class User(Base):
     name = Column(String(255), nullable=False, default="")
     role = Column(String(16), nullable=False, default="student")  # student | teacher
     reg_no = Column(String(32), unique=True, nullable=True, index=True)
+    # Teacher employee ID: 100 followed by three digits (100675).
+    emp_id = Column(String(16), unique=True, nullable=True, index=True)
     created_at = Column(DateTime, nullable=False, default=utcnow)
 
 

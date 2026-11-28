@@ -16,7 +16,7 @@ from ..auth import pretty_name, require_teacher
 from ..config import settings
 from ..db import get_db
 from ..models import Course, Enrollment, User
-from ..regex_utils import extract_reg_no
+from ..regex_utils import extract_emp_id, extract_reg_no, normalise_emp_id
 from ..schemas import AccountCreateIn
 from ..serializers import user_out
 
@@ -80,8 +80,35 @@ def create_account(
 
     name = body.name.strip() or pretty_name(email)
     if body.role == "teacher":
-        account = User(email=email, name=name, role="teacher", reg_no=None)
+        supplied = None
+        if body.emp_id.strip():
+            supplied = normalise_emp_id(body.emp_id)
+            if supplied is None:
+                raise HTTPException(
+                    status.HTTP_422_UNPROCESSABLE_ENTITY,
+                    "Employee ID must be 100 followed by three digits, e.g. 100675",
+                )
+        emp_id = extract_emp_id(email) or supplied
+        if emp_id is None:
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "A teacher needs an employee ID (100xxx) — put it in the email, "
+                f"e.g. prof.patel.100675@{domain}, or enter it below",
+            )
+        taken = db.query(User).filter(User.emp_id == emp_id).first()
+        if taken is not None:
+            raise HTTPException(
+                status.HTTP_409_CONFLICT,
+                f"Employee ID {emp_id} is already linked to {taken.email}",
+            )
+        account = User(email=email, name=name, role="teacher", reg_no=None, emp_id=emp_id)
     else:
+        if body.emp_id.strip():
+            raise HTTPException(
+                status.HTTP_422_UNPROCESSABLE_ENTITY,
+                "Employee IDs are for teacher accounts; students are identified by the "
+                "registration number in their email",
+            )
         reg_no = extract_reg_no(email)
         if not reg_no:
             raise HTTPException(

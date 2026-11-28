@@ -18,6 +18,12 @@ import re
 # are one student.
 EMAIL_RE = re.compile(r"^[a-z][a-z._-]*?\.(\d{2}[a-z]{3}\d{4,5})@vitbhopal\.ac\.in$", re.I)
 
+# Teacher employee ID: 100 followed by three digits (100675, 100567...).
+EMPLOYEE_ID_RE = re.compile(r"^100\d{3}$")
+
+# name part . employee-id @ institute domain, e.g. prof.patel.100675@vitbhopal.ac.in
+EMPLOYEE_EMAIL_RE = re.compile(r"^[a-z][a-z._-]*?\.(100\d{3})@vitbhopal\.ac\.in$", re.I)
+
 # A registration number on its own, as typed or pasted.
 REG_RE = re.compile(r"^\d{2}[A-Z]{3}\d{4,5}$")
 
@@ -31,6 +37,22 @@ def extract_reg_no(email: str) -> str | None:
         return None
     match = EMAIL_RE.match(email.strip())
     return match.group(1).upper() if match else None
+
+
+def extract_emp_id(email: str) -> str | None:
+    """Employee ID carried by a teacher address, or ``None``."""
+    if not email:
+        return None
+    match = EMPLOYEE_EMAIL_RE.match(email.strip())
+    return match.group(1) if match else None
+
+
+def normalise_emp_id(emp_id: str) -> str | None:
+    """Validate a typed employee ID (100xxx) and return it, or ``None``."""
+    if not emp_id:
+        return None
+    candidate = emp_id.strip()
+    return candidate if EMPLOYEE_ID_RE.match(candidate) else None
 
 
 def normalise_reg_no(reg_no: str) -> str | None:

@@ -11,6 +11,8 @@ class GoogleLoginIn(BaseModel):
 
 class DevLoginIn(BaseModel):
     email: str = Field(min_length=3, max_length=255)
+    # Teachers may type their employee ID (100xxx) instead of embedding it.
+    emp_id: str = Field(default="", max_length=16)
 
 
 class AccountCreateIn(BaseModel):
@@ -19,6 +21,8 @@ class AccountCreateIn(BaseModel):
     email: str = Field(min_length=6, max_length=255)
     name: str = Field(default="", max_length=255)
     role: str = Field(default="student", pattern="^(student|teacher)$")
+    # Required for a teacher whose address does not carry the employee ID.
+    emp_id: str = Field(default="", max_length=16)
 
 
 class CourseCreateIn(BaseModel):

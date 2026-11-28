@@ -51,7 +51,7 @@ def dev_login(body: schemas.DevLoginIn, request: Request, db: Session = Depends(
     if not settings.dev_auth:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Dev sign-in is disabled")
     enforce(f"devlogin:ip:{client_ip(request)}", 60)
-    user = ensure_user(db, body.email)
+    user = ensure_user(db, body.email, emp_id=body.emp_id)
     return {
         "access_token": create_access_token(user),
         "token_type": "bearer",

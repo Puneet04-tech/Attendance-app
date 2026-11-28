@@ -15,6 +15,7 @@ def user_out(user: User) -> dict:
         "name": user.name,
         "role": user.role,
         "reg_no": user.reg_no,
+        "emp_id": user.emp_id,
     }
 
 

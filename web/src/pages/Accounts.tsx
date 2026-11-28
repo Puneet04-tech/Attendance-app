@@ -13,6 +13,7 @@ export default function Accounts() {
 
   const [email, setEmail] = useState("");
   const [name, setName] = useState("");
+  const [empId, setEmpId] = useState("");
   const [role, setRole] = useState<NewRole>("student");
   const [busy, setBusy] = useState(false);
   const [created, setCreated] = useState<User[]>([]);
@@ -43,10 +44,12 @@ export default function Accounts() {
         email: email.trim(),
         name: name.trim(),
         role,
+        emp_id: role === "teacher" ? empId.trim() : "",
       });
       setCreated((rows) => [account, ...rows]);
       setEmail("");
       setName("");
+      setEmpId("");
       setNotice(
         `${account.email} can now sign in — as a ${account.role}` +
           (account.reg_no ? ` (${account.reg_no}).` : "."),
@@ -98,6 +101,23 @@ export default function Accounts() {
           </label>
         </div>
 
+        {role === "teacher" ? (
+          <label className="mt-3 block text-sm">
+            <span className="font-medium text-slate-700">Employee ID</span>
+            <input
+              value={empId}
+              onChange={(event) => setEmpId(event.target.value)}
+              placeholder="100675"
+              inputMode="numeric"
+              maxLength={6}
+              className="mt-1 w-40 rounded-lg border border-slate-300 px-3 py-2 text-sm tracking-wide outline-none focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+            />
+            <span className="ml-2 text-xs text-slate-500">
+              100 followed by three digits; not needed if the email contains it.
+            </span>
+          </label>
+        ) : null}
+
         <div className="mt-4 flex flex-wrap items-center gap-3">
           <div className="inline-flex rounded-xl border border-slate-300 p-1">
             {(["student", "teacher"] as NewRole[]).map((value) => (
@@ -126,7 +146,7 @@ export default function Accounts() {
         <p className="mt-3 text-xs text-slate-500">
           {role === "student"
             ? "The email must contain the registration number — it is taken from there and matched in any case (24bce10851 = 24BCE10851)."
-            : "Teacher logins can create subjects, sessions and other accounts."}
+            : "Teacher logins are identified by the employee ID (100xxx) and can create subjects, sessions and other accounts."}
         </p>
       </Card>
 

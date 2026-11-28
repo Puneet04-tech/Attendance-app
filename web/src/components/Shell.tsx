@@ -60,7 +60,9 @@ export function Shell({ children }: { children: ReactNode }) {
           <div className="ml-auto flex items-center gap-3">
             <div className="hidden text-right sm:block">
               <p className="text-sm font-medium text-slate-900">{user?.name}</p>
-              <p className="text-xs text-slate-500">{user?.reg_no ?? user?.email}</p>
+              <p className="text-xs text-slate-500">
+                {user?.emp_id ? `${user.emp_id} · ${user.email}` : user?.reg_no ?? user?.email}
+              </p>
             </div>
             <button
               type="button"

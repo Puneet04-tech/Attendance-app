@@ -52,6 +52,7 @@ export default function Login() {
 
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [email, setEmail] = useState("");
+  const [empId, setEmpId] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const googleRef = useRef<HTMLDivElement>(null);
@@ -133,10 +134,14 @@ export default function Login() {
       setError("Enter your institute email address.");
       return;
     }
+    if (role === "teacher" && empId.trim() && !/^100\d{3}$/.test(empId.trim())) {
+      setError("Employee ID must be 100 followed by three digits, e.g. 100675.");
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      await signIn(() => loginDev(candidate));
+      await signIn(() => loginDev(candidate, role === "teacher" ? empId.trim() : ""));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed");
     } finally {
@@ -195,6 +200,8 @@ export default function Login() {
               config={config}
               email={email}
               setEmail={setEmail}
+              empId={empId}
+              setEmpId={setEmpId}
               error={error}
               busy={busy}
               googleRef={googleRef}
@@ -267,6 +274,8 @@ function ConsoleSignIn({
   config,
   email,
   setEmail,
+  empId,
+  setEmpId,
   error,
   busy,
   googleRef,
@@ -277,6 +286,8 @@ function ConsoleSignIn({
   config: PublicConfig | null;
   email: string;
   setEmail: (value: string) => void;
+  empId: string;
+  setEmpId: (value: string) => void;
   error: string | null;
   busy: boolean;
   googleRef: RefObject<HTMLDivElement>;
@@ -337,9 +348,33 @@ function ConsoleSignIn({
                 autoComplete="email"
                 value={email}
                 onChange={(event) => setEmail(event.target.value)}
-                placeholder={`puneet.24BCE10851@${config?.allowed_domain ?? "vitbhopal.ac.in"}`}
+                placeholder={
+                  role === "teacher"
+                    ? `prof.patel@${config?.allowed_domain ?? "vitbhopal.ac.in"}`
+                    : `puneet.24BCE10851@${config?.allowed_domain ?? "vitbhopal.ac.in"}`
+                }
                 className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
               />
+              {role === "teacher" ? (
+                <div>
+                  <label className="block text-sm font-medium text-slate-700" htmlFor="emp-id">
+                    Employee ID
+                  </label>
+                  <input
+                    id="emp-id"
+                    inputMode="numeric"
+                    value={empId}
+                    onChange={(event) => setEmpId(event.target.value)}
+                    placeholder="100675"
+                    maxLength={6}
+                    className="mt-1 w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm tracking-wide outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+                  />
+                  <p className="mt-1 text-xs text-slate-500">
+                    100 followed by three digits. Leave it empty if your email already contains it
+                    (e.g. prof.patel.100675@).
+                  </p>
+                </div>
+              ) : null}
               <button
                 type="submit"
                 disabled={busy}
@@ -391,7 +426,7 @@ function ConsoleSignIn({
       <p className="mt-4 text-center text-xs text-slate-500">
         {role === "student"
           ? "Your login is created by your teacher — ask for the exact email on the class list."
-          : "Need a teacher login? Any teacher can create one from the Accounts page."}
+          : "Teacher login uses your institute email plus your employee ID (100xxx). Any teacher can also create it from the Accounts page."}
       </p>
     </div>
   );
