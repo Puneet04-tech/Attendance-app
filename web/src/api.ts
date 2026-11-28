@@ -66,6 +66,30 @@ export const api = {
     }),
 };
 
+const RETRYABLE = new Set([502, 503, 504]);
+
+/**
+ * POST with a couple of short retries.
+ *
+ * Scanning is idempotent server-side, so a busy or briefly unreachable server
+ * costs the student a second rather than their attendance. Rate-limit (429) and
+ * expired-code (410) answers are never retried.
+ */
+export async function postWithRetry<T>(path: string, body: unknown, attempts = 3): Promise<T> {
+  let lastError: unknown;
+  for (let attempt = 0; attempt < attempts; attempt += 1) {
+    try {
+      return await api.post<T>(path, body);
+    } catch (err) {
+      lastError = err;
+      const retryable = err instanceof ApiError ? RETRYABLE.has(err.status) : true;
+      if (!retryable || attempt === attempts - 1) throw err;
+      await new Promise((resolve) => setTimeout(resolve, 300 * 2 ** attempt));
+    }
+  }
+  throw lastError;
+}
+
 /** Download an authenticated file (Excel export) through a blob. */
 export async function downloadFile(path: string): Promise<void> {
   const token = getToken();

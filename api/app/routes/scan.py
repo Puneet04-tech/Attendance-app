@@ -36,6 +36,7 @@ from ..qr_token import (
 )
 from ..ratelimit import client_ip, enforce
 from ..regex_utils import extract_reg_no, normalise_reg_no
+from ..resilience import DatabaseBusy, run_with_retry
 from ..schemas import ScanIn
 from ..session_cache import session_snapshot
 
@@ -84,6 +85,24 @@ def scan(
     user: User = Depends(require_student),
     db: Session = Depends(get_db),
 ) -> dict:
+    """Mark the signed-in student present for the session in the scanned token.
+
+    Marking is idempotent, so a connection that drops or waits behind a burst
+    is retried instead of being shown to the student as a failure. Only if the
+    database stays unreachable does the student get a 503 asking for one more
+    scan, never a 500.
+    """
+    try:
+        return run_with_retry(lambda: _scan_once(body, request, user, db), reset=db.rollback)
+    except DatabaseBusy:
+        raise HTTPException(
+            status.HTTP_503_SERVICE_UNAVAILABLE,
+            "The server is busy right now — scan the newest code again in a second.",
+            headers={"Retry-After": "1"},
+        ) from None
+
+
+def _scan_once(body: ScanIn, request: Request, user: User, db: Session) -> dict:
     ip = client_ip(request)
     enforce(f"scan:user:{user.id}", settings.scan_rate_per_minute)
     enforce(f"scan:ip:{ip}", settings.scan_ip_rate_per_minute)

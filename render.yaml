@@ -1,5 +1,7 @@
-# Render Blueprint — one Python web service plus a Postgres database.
-# Dashboard: New → Blueprint → pick this repository → Apply.
+# Render Blueprint — one free Python web service. No database is declared here
+# on purpose: Render's free Postgres is deleted after 30 days, while a free
+# Neon project never expires. Paste its URL into DATABASE_URL in the dashboard
+# (Environment → Add Environment Variable) after the first apply.
 #
 # One Uvicorn worker on purpose: the live counter broadcasts over in-process
 # WebSockets, so a second worker would split the classroom between processes.
@@ -17,16 +19,16 @@ services:
         value: "3.11.9"
       - key: SECRET_KEY
         generateValue: true
+      # Neon free plan, e.g. postgresql+psycopg://user:pass@host/db?sslmode=require
+      # sync:false → Render asks for it once, then keeps it; it is never in git.
       - key: DATABASE_URL
-        fromDatabase:
-          name: qr-attendance-db
-          property: connectionString
+        sync: false
       - key: DEMO_SEED
         value: "1"
-
-databases:
-  - name: qr-attendance-db
-    databaseName: attendance
-    user: attendance
-    plan: free
-    region: singapore
+      # 5 s rotation on screen, 20 s acceptance so a scan queued behind a
+      # 150-phone burst still lands (still far too short to relay a photo).
+      - key: QR_VALID_STEPS
+        value: "4"
+      # A whole class usually shares one campus/carrier NAT address.
+      - key: SCAN_IP_RATE_PER_MINUTE
+        value: "3000"

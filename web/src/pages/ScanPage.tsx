@@ -1,7 +1,7 @@
 import { Suspense, lazy, useCallback, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { api, ApiError, formatTime, getDeviceId, parseQr } from "../api";
+import { ApiError, formatTime, getDeviceId, parseQr, postWithRetry } from "../api";
 import { useAuth } from "../auth";
 import { Card } from "../components/ui";
 import type { ScanResult } from "../types";
@@ -54,7 +54,7 @@ export default function ScanPage() {
       }
       setHint(null);
       try {
-        const result = await api.post<ScanResult>("/api/scan", {
+        const result = await postWithRetry<ScanResult>("/api/scan", {
           token,
           reg_no: regNo.trim().toUpperCase(),
           device_id: getDeviceId(),

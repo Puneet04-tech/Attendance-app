@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 
-import { api, ApiError, formatTime, getDeviceId, parseQr } from "../api";
+import { ApiError, formatTime, getDeviceId, parseQr, postWithRetry } from "../api";
 import { useAuth } from "../auth";
 import { Card } from "../components/ui";
 import type { ScanResult } from "../types";
@@ -39,12 +39,11 @@ export default function ScanLink() {
       return;
     }
 
-    api
-      .post<ScanResult>("/api/scan", {
-        token,
-        reg_no: user.reg_no,
-        device_id: getDeviceId(),
-      })
+    postWithRetry<ScanResult>("/api/scan", {
+      token,
+      reg_no: user.reg_no,
+      device_id: getDeviceId(),
+    })
       .then((result) => setStage({ kind: "done", result }))
       .catch((err) => {
         const expired = err instanceof ApiError && err.status === 410;

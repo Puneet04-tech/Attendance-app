@@ -15,17 +15,26 @@ Base = declarative_base()
 
 def _engine_kwargs() -> dict:
     if settings.database_url.startswith("sqlite"):
-        # SQLite connections are cheap; a wide pool keeps concurrent scans
-        # from queueing behind each other.
+        # SQLite allows a single writer, so a burst queues on the file. Fail
+        # fast (short timeouts) and let the scan endpoint retry instead of
+        # holding a pooled connection for 30 s while 150 phones wait.
         return {
-            "connect_args": {"check_same_thread": False, "timeout": 30.0},
+            "connect_args": {"check_same_thread": False, "timeout": 15.0},
             "pool_size": 10,
             "max_overflow": 20,
+            "pool_timeout": 8,
         }
+    # One pooled connection per request thread (Uvicorn runs 40), so a cold
+    # classroom burst never waits on the pool. LIFO keeps idle connections from
+    # piling up, which matters for a serverless Postgres that autosuspends.
     return {
-        "pool_size": 20,
-        "max_overflow": 10,
+        "pool_size": 15,
+        "max_overflow": 25,
+        "pool_timeout": 5,
+        "pool_recycle": 1800,
         "pool_pre_ping": True,
+        "pool_use_lifo": True,
+        "connect_args": {"connect_timeout": 10},
     }
 
 
@@ -40,7 +49,7 @@ if settings.database_url.startswith("sqlite"):
         # taking that lock on every new connection throttles a scan burst.
         cursor = dbapi_connection.cursor()
         cursor.execute("PRAGMA synchronous=NORMAL")
-        cursor.execute("PRAGMA busy_timeout=30000")
+        cursor.execute("PRAGMA busy_timeout=15000")
         cursor.execute("PRAGMA foreign_keys=ON")
         cursor.close()
 

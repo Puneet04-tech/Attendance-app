@@ -9,13 +9,15 @@ import logging
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, HTTPException
+from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, HTMLResponse
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
+from sqlalchemy.exc import OperationalError
 
 from . import __version__
 from .config import settings
 from .db import init_db, session_scope
+from .resilience import DatabaseBusy
 from .routes import accounts, auth_routes, me, scan, sessions
 from .seed import seed_demo_data
 
@@ -61,6 +63,25 @@ app.include_router(accounts.router)
 app.include_router(sessions.router)
 app.include_router(scan.router)
 app.include_router(me.router)
+
+BUSY_DETAIL = "The server is busy — please try again in a moment."
+
+
+@app.exception_handler(DatabaseBusy)
+async def database_busy(_request: Request, _exc: Exception) -> JSONResponse:
+    """Exhausted retries are a 503 the client can retry, never a 500."""
+    return JSONResponse(
+        {"detail": BUSY_DETAIL}, status_code=503, headers={"Retry-After": "2"}
+    )
+
+
+@app.exception_handler(OperationalError)
+async def database_unavailable(_request: Request, exc: Exception) -> JSONResponse:
+    """A dropped/unreachable connection anywhere else degrades the same way."""
+    logger.warning("Database unavailable: %s", exc)
+    return JSONResponse(
+        {"detail": BUSY_DETAIL}, status_code=503, headers={"Retry-After": "2"}
+    )
 
 
 @app.get("/api/health", tags=["meta"])

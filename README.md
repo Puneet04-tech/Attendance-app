@@ -75,8 +75,10 @@ QR   = "ATT1.<session_id>.<step>.<sig>"
 ```
 
 - `session_secret` is generated per session and never leaves the server.
-- A token is accepted for the current step **and the previous one** → 5–10 s of
-  validity, absorbing camera focus and network latency.
+- The screen rotates every 5 s (that is what kills forwarded screenshots), and
+  a token stays accepted for 4 steps → **20 s** of validity. The extra grace is
+  for scans queued behind a 150-phone burst, not for relaying: 20 s is far too
+  short to photograph a code, send it to an absent friend and have them scan it.
 - Only server time is used; phone clocks are ignored.
 - Signatures are compared with `hmac.compare_digest` (constant time).
 - The token is deliberately *not* single-use: 150 students scan the same code.
@@ -154,7 +156,8 @@ All settings are environment variables (see `.env.example`). The ones that matte
 | `TEACHER_EMAILS`        | `prof.sharma@vitbhopal.ac.in`| Comma-separated; these accounts get `/teacher` |
 | `PUBLIC_BASE_URL`       | unset (request origin)       | Origin inside the scanned QR link — must be reachable by phones |
 | `QR_STEP_SECONDS`       | `5`                          | QR rotation period                           |
-| `QR_VALID_STEPS`        | `2`                          | Current + previous step                      |
+| `QR_VALID_STEPS`        | `4`                          | 5 s on screen, 20 s accepted (burst grace)    |
+| `SCAN_IP_RATE_PER_MINUTE` | `3000`                     | One class often shares one NAT address       |
 | `LATE_AFTER_MINUTES`    | `10`                         | Default cutoff, overridable per session      |
 | `SMTP_*`, `EMAIL_FROM`  | unset                        | Enables the email report; export works regardless |
 
@@ -201,34 +204,45 @@ PUBLIC_BASE_URL=http://192.168.1.5:8000 uvicorn app.main:app --host 0.0.0.0 --po
 
 Notes:
 
-- Every code is valid for 5–10 s only. A student's *first* visit on a cold cache
-  can lose that race; ask them to open the app once before class (it installs
-  as a PWA), and scanning is instant afterwards. Expiry shows a clear message
-  instead of a silent failure.
+- The screen rotates every 5 s and each code stays valid for 20 s. A student's
+  *first* visit on a cold cache can lose that race; ask them to open the app once
+  before class (it installs as a PWA), and scanning is instant afterwards.
+  Expiry shows a clear message instead of a silent failure.
 - Sign-in persists for a week per phone, so the link is a single tap in class.
 - If the phone opens the link while a teacher account is signed in, it is sent
   to the teacher portal instead — use a student account on student phones.
 
 ## Deploying to Render
 
-`render.yaml` is a Render Blueprint: it creates one Python web service and a
-Postgres database, and needs no Docker step.
+`render.yaml` is a Render Blueprint: it creates one **free** Python web service
+and needs no Docker step. The database is deliberately not declared there:
+Render's free Postgres is deleted after 30 days, so the blueprint expects a free
+[Neon](https://neon.tech) project instead (free plan, never expires).
 
 1. Push this folder to a GitHub repository.
-2. Render dashboard → **New → Blueprint** → pick the repository → **Apply**.
+2. Create a free Neon project (any region; Singapore matches the service) and
+   copy its connection string. Use the `psycopg` form and keep `sslmode=require`:
+   `postgresql+psycopg://user:pass@host/db?sslmode=require`.
+3. Render dashboard → **New → Blueprint** → pick the repository → **Apply**.
    Render runs `scripts/render-build.sh`, which installs Bun, builds the React
    app into `api/app/static` and installs `api/requirements.txt`, then starts
-   `uvicorn app.main:app` on Render's `$PORT`.
-3. Done. Render generates `SECRET_KEY`, injects `DATABASE_URL` from the database
-   it creates, and `PUBLIC_BASE_URL` falls back to Render's own
-   `https://<service>.onrender.com` — so the QR code already encodes a link
-   phones can open. Set `PUBLIC_BASE_URL` yourself only for a custom domain.
+   `uvicorn app.main:app` on Render's `$PORT`. It also asks for `DATABASE_URL`
+   (the Neon string) — paste it there, never into the repository.
+4. Done. Render generates `SECRET_KEY`, and `PUBLIC_BASE_URL` falls back to
+   Render's own `https://<service>.onrender.com` — so the QR code already encodes
+   a link phones can open. Set `PUBLIC_BASE_URL` yourself only for a custom domain.
 
 Worth knowing on the free plan:
 
 - The service sleeps after ~15 minutes idle; the next request takes 30–60 s to
   wake it. Open the app once before class so students never see that delay.
-- Free Postgres is deleted 30 days after creation unless upgraded.
+- Neon free autosuspends after ~5 minutes idle; the first query then takes about
+  a second. The scan endpoint retries, so a student sees a short wait, not an error.
+- Neon free is 0.25 vCPU. The scan path is built for that: token verification
+  never touches the database, the session snapshot is cached, and marking is one
+  conditional `INSERT`.
+- Outbound SMTP is blocked on Render's free plan, so the emailed report is
+  skipped there; the `.xlsx` export still works.
 - Keep **one** Uvicorn worker (the start command does): the live counter uses
   in-process WebSocket fan-out, so a second worker would split the classroom.
 - Render terminates TLS, so the in-app camera scanner works without any extra

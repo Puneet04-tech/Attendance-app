@@ -105,13 +105,18 @@ class Settings:
             allowed_domain=_str("ALLOWED_DOMAIN", "vitbhopal.ac.in").lower(),
             teacher_emails=_list("TEACHER_EMAILS", "prof.sharma@vitbhopal.ac.in"),
             step_seconds=_int("QR_STEP_SECONDS", 5),
-            valid_steps=_int("QR_VALID_STEPS", 2),
+            # The screen rotates every 5 s (anti-proxy); a code stays accepted
+            # for 4 steps so a scan queued behind a 150-phone burst still
+            # lands. 20 s is far too short to photograph and relay a code.
+            valid_steps=_int("QR_VALID_STEPS", 4),
             late_after_minutes=_int("LATE_AFTER_MINUTES", 10),
             # Local/demo sign-in is available whenever Google is not configured.
             dev_auth=_bool("DEV_AUTH", not google_client_id),
             demo_seed=_bool("DEMO_SEED", True),
             scan_rate_per_minute=_int("SCAN_RATE_PER_MINUTE", 60),
-            scan_ip_rate_per_minute=_int("SCAN_IP_RATE_PER_MINUTE", 600),
+            # A whole classroom often shares one campus/carrier NAT address,
+            # so the per-IP limit must clear a 150-student burst with retries.
+            scan_ip_rate_per_minute=_int("SCAN_IP_RATE_PER_MINUTE", 3000),
             live_token_rate_per_minute=_int("LIVE_TOKEN_RATE_PER_MINUTE", 600),
             smtp_host=_str("SMTP_HOST"),
             smtp_port=_int("SMTP_PORT", 587),
