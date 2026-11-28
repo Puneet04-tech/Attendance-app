@@ -16,7 +16,7 @@ from fastapi.responses import FileResponse, HTMLResponse
 from . import __version__
 from .config import settings
 from .db import init_db, session_scope
-from .routes import auth_routes, me, scan, sessions
+from .routes import accounts, auth_routes, me, scan, sessions
 from .seed import seed_demo_data
 
 logger = logging.getLogger("attendance")
@@ -57,6 +57,7 @@ app.add_middleware(
 )
 
 app.include_router(auth_routes.router)
+app.include_router(accounts.router)
 app.include_router(sessions.router)
 app.include_router(scan.router)
 app.include_router(me.router)

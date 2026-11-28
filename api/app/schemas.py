@@ -13,6 +13,14 @@ class DevLoginIn(BaseModel):
     email: str = Field(min_length=3, max_length=255)
 
 
+class AccountCreateIn(BaseModel):
+    """A login a teacher creates for a colleague or a student."""
+
+    email: str = Field(min_length=6, max_length=255)
+    name: str = Field(default="", max_length=255)
+    role: str = Field(default="student", pattern="^(student|teacher)$")
+
+
 class CourseCreateIn(BaseModel):
     code: str = Field(min_length=2, max_length=32)
     title: str = Field(min_length=2, max_length=255)

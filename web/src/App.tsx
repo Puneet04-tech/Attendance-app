@@ -4,6 +4,7 @@ import type { ReactNode } from "react";
 import { useAuth } from "./auth";
 import { Shell } from "./components/Shell";
 import { Spinner } from "./components/ui";
+import Accounts from "./pages/Accounts";
 import Login from "./pages/Login";
 import MyAttendance from "./pages/MyAttendance";
 import ScanLink from "./pages/ScanLink";
@@ -41,12 +42,21 @@ export default function App() {
   return (
     <Routes>
       <Route path="/login" element={<Login />} />
+      <Route path="/login/:role" element={<Login />} />
       <Route path="/" element={<HomeRedirect />} />
       <Route
         path="/teacher"
         element={
           <Guard role="teacher">
             <TeacherHome />
+          </Guard>
+        }
+      />
+      <Route
+        path="/teacher/accounts"
+        element={
+          <Guard role="teacher">
+            <Accounts />
           </Guard>
         }
       />

@@ -6,8 +6,8 @@ import type { User } from "./types";
 interface AuthValue {
   user: User | null;
   loading: boolean;
-  loginDev: (email: string) => Promise<void>;
-  loginGoogle: (credential: string) => Promise<void>;
+  loginDev: (email: string) => Promise<User>;
+  loginGoogle: (credential: string) => Promise<User>;
   logout: () => void;
 }
 
@@ -53,12 +53,13 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const finishLogin = useCallback((payload: AuthPayload) => {
     setToken(payload.access_token);
     setUser(payload.user);
+    return payload.user;
   }, []);
 
   const loginDev = useCallback(
     async (email: string) => {
       const payload = await api.post<AuthPayload>("/api/auth/dev", { email });
-      finishLogin(payload);
+      return finishLogin(payload);
     },
     [finishLogin],
   );
@@ -66,7 +67,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const loginGoogle = useCallback(
     async (credential: string) => {
       const payload = await api.post<AuthPayload>("/api/auth/google", { credential });
-      finishLogin(payload);
+      return finishLogin(payload);
     },
     [finishLogin],
   );

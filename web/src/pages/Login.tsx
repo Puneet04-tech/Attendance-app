@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState } from "react";
-import { useLocation, useNavigate } from "react-router-dom";
+import { useEffect, useRef, useState, type RefObject } from "react";
+import { Link, useLocation, useNavigate, useParams } from "react-router-dom";
 
 import { api, ApiError } from "../api";
 import { useAuth } from "../auth";
-import type { PublicConfig } from "../types";
+import type { PublicConfig, User } from "../types";
 
 declare global {
   interface Window {
@@ -18,24 +18,65 @@ declare global {
   }
 }
 
+type Console = "teacher" | "student";
+
+const CONSOLES: Record<Console, { title: string; blurb: string; points: string[] }> = {
+  teacher: {
+    title: "Teacher console",
+    blurb: "Create subjects, open a class slot and show the rotating QR on the projector.",
+    points: ["Live attendance counter", "Slot student lists", "Excel export"],
+  },
+  student: {
+    title: "Student console",
+    blurb: "Scan the code in class and keep track of your attendance percentage.",
+    points: ["Camera or phone-camera scan", "Per-subject percentage", "Recent records"],
+  },
+};
+
+function homeFor(role: string): string {
+  return role === "teacher" ? "/teacher" : "/scan";
+}
+
+function allows(role: string, from: string): boolean {
+  if (role === "teacher") return from.startsWith("/teacher");
+  return from === "/scan" || from === "/me" || from.startsWith("/s/");
+}
+
 export default function Login() {
-  const { user, loginDev, loginGoogle } = useAuth();
+  const { user, loginDev, loginGoogle, logout } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const params = useParams<{ role?: string }>();
+  const role: Console | undefined =
+    params.role === "teacher" || params.role === "student" ? params.role : undefined;
+
   const [config, setConfig] = useState<PublicConfig | null>(null);
   const [email, setEmail] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const googleRef = useRef<HTMLDivElement>(null);
 
-  const redirectTo = () => {
+  const goHome = (signedIn: User) => {
     const from = (location.state as { from?: string } | null)?.from;
-    if (from) navigate(from, { replace: true });
-    else navigate("/", { replace: true });
+    if (from && allows(signedIn.role, from)) navigate(from, { replace: true });
+    else navigate(homeFor(signedIn.role), { replace: true });
+  };
+
+  /** Sign in, then make sure the account belongs to the console being opened. */
+  const signIn = async (attempt: () => Promise<User>) => {
+    const signedIn = await attempt();
+    if (role && signedIn.role !== role) {
+      logout();
+      throw new ApiError(
+        403,
+        `This is a ${signedIn.role} account. Open the ${signedIn.role} console instead.`,
+      );
+    }
+    goHome(signedIn);
   };
 
   useEffect(() => {
-    if (user) redirectTo();
+    if (user) goHome(user);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [user]);
 
@@ -60,8 +101,7 @@ export default function Login() {
           setBusy(true);
           setError(null);
           try {
-            await loginGoogle(response.credential);
-            redirectTo();
+            await signIn(() => loginGoogle(response.credential));
           } catch (err) {
             setError(err instanceof ApiError ? err.message : "Google sign-in failed");
           } finally {
@@ -85,7 +125,7 @@ export default function Login() {
       if (timer) window.clearInterval(timer);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [config]);
+  }, [config, role]);
 
   const submitDev = async (value: string) => {
     const candidate = value.trim();
@@ -96,8 +136,7 @@ export default function Login() {
     setBusy(true);
     setError(null);
     try {
-      await loginDev(candidate);
-      redirectTo();
+      await signIn(() => loginDev(candidate));
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "Sign-in failed");
     } finally {
@@ -105,11 +144,15 @@ export default function Login() {
     }
   };
 
+  const demoAccounts = (config?.demo_accounts ?? []).filter(
+    (account) => !role || account.role === role,
+  );
+
   return (
     <div className="min-h-screen bg-slate-50">
       <div className="mx-auto grid min-h-screen w-full max-w-6xl grid-cols-1 gap-10 px-4 py-10 lg:grid-cols-2 lg:items-center lg:px-8">
         <section>
-          <div className="flex items-center gap-2">
+          <Link to="/login" className="flex items-center gap-2">
             <span className="grid h-10 w-10 place-items-center rounded-xl bg-indigo-600 text-white">
               <svg viewBox="0 0 24 24" className="h-5 w-5" fill="currentColor" aria-hidden>
                 <path d="M3 3h7v7H3V3zm2 2v3h3V5H5zM14 3h7v7h-7V3zm2 2v3h3V5h-3zM3 14h7v7H3v-7zm2 2v3h3v-3H5zM14 14h3v3h-3v-3zm5 0h2v2h-2v-2zm-5 5h2v2h-2v-2zm3 0h2v2h-2v-2zm2 2h2v2h-2v-2z" />
@@ -118,7 +161,7 @@ export default function Login() {
             <span className="text-sm font-semibold tracking-tight text-slate-900">
               VIT Bhopal · Attendance
             </span>
-          </div>
+          </Link>
 
           <h1 className="mt-8 text-4xl font-semibold tracking-tight text-slate-900 sm:text-5xl">
             Mark a full class in
@@ -146,88 +189,210 @@ export default function Login() {
         </section>
 
         <section className="mx-auto w-full max-w-md">
-          <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
-            <h2 className="text-lg font-semibold text-slate-900">Sign in</h2>
-            <p className="mt-1 text-sm text-slate-600">
-              Use your <span className="font-medium">@{config?.allowed_domain ?? "vitbhopal.ac.in"}</span>{" "}
-              account. Your registration number is read from the email address.
-            </p>
-
-            {config?.google_client_id ? (
-              <div className="mt-6">
-                <div ref={googleRef} className="flex justify-center" />
-                {busy ? <p className="mt-3 text-center text-sm text-slate-500">Signing in…</p> : null}
-              </div>
-            ) : (
-              <div className="mt-6 space-y-4">
-                <form
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    void submitDev(email);
-                  }}
-                  className="space-y-3"
-                >
-                  <label className="block text-sm font-medium text-slate-700" htmlFor="email">
-                    Institute email
-                  </label>
-                  <input
-                    id="email"
-                    type="email"
-                    autoComplete="email"
-                    value={email}
-                    onChange={(event) => setEmail(event.target.value)}
-                    placeholder={`puneet.24BCE10851@${config?.allowed_domain ?? "vitbhopal.ac.in"}`}
-                    className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
-                  />
-                  <button
-                    type="submit"
-                    disabled={busy}
-                    className="w-full rounded-xl bg-indigo-600 px-4 py-2.5 text-sm font-semibold text-white transition hover:bg-indigo-700 disabled:opacity-60"
-                  >
-                    {busy ? "Signing in…" : "Continue"}
-                  </button>
-                </form>
-
-                {config?.demo_accounts?.length ? (
-                  <div className="rounded-xl bg-slate-50 p-3">
-                    <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
-                      Demo accounts
-                    </p>
-                    <div className="mt-2 space-y-2">
-                      {config.demo_accounts.map((account) => (
-                        <button
-                          key={account.email}
-                          type="button"
-                          disabled={busy}
-                          onClick={() => void submitDev(account.email)}
-                          className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs transition hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-60"
-                        >
-                          <span className="font-medium text-slate-800">{account.label}</span>
-                          <span className="text-slate-500">{account.email}</span>
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-                ) : null}
-
-                <p className="text-xs text-slate-500">
-                  Local sign-in is enabled because Google OAuth is not configured on this server. Set
-                  <code className="mx-1 rounded bg-slate-100 px-1 py-0.5">GOOGLE_CLIENT_ID</code>
-                  to switch to Google.
-                </p>
-              </div>
-            )}
-
-            {error ? (
-              <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>
-            ) : null}
-          </div>
-
-          <p className="mt-4 text-center text-xs text-slate-500">
-            Camera access requires HTTPS (or localhost) — deploy behind a TLS certificate.
-          </p>
+          {role ? (
+            <ConsoleSignIn
+              role={role}
+              config={config}
+              email={email}
+              setEmail={setEmail}
+              error={error}
+              busy={busy}
+              googleRef={googleRef}
+              demoAccounts={demoAccounts}
+              onSubmit={submitDev}
+            />
+          ) : (
+            <ConsoleChooser />
+          )}
         </section>
       </div>
+    </div>
+  );
+}
+
+function ConsoleChooser() {
+  return (
+    <div className="space-y-3">
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <h2 className="text-lg font-semibold text-slate-900">Choose your console</h2>
+        <p className="mt-1 text-sm text-slate-600">
+          Teachers and students sign in with the same institute email, but each opens its own
+          console.
+        </p>
+        <div className="mt-5 space-y-3">
+          {(["teacher", "student"] as Console[]).map((value) => {
+            const entry = CONSOLES[value];
+            return (
+              <Link
+                key={value}
+                to={`/login/${value}`}
+                className="flex items-start gap-3 rounded-xl border border-slate-200 px-4 py-3 transition hover:border-indigo-300 hover:bg-indigo-50"
+              >
+                <span
+                  className={`grid h-10 w-10 shrink-0 place-items-center rounded-xl text-white ${
+                    value === "teacher" ? "bg-indigo-600" : "bg-emerald-600"
+                  }`}
+                >
+                  {value === "teacher" ? (
+                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M4 5h16v11H4zM8 20h8M12 16v4" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  ) : (
+                    <svg viewBox="0 0 24 24" className="h-5 w-5" fill="none" stroke="currentColor" strokeWidth="2">
+                      <path d="M12 3 3 8v2h18V8l-9-5zM6 11v6m4-6v6m4-6v6m4-6v6M3 20h18" strokeLinecap="round" strokeLinejoin="round" />
+                    </svg>
+                  )}
+                </span>
+                <span className="min-w-0">
+                  <span className="block text-sm font-semibold text-slate-900">{entry.title}</span>
+                  <span className="mt-0.5 block text-xs text-slate-600">{entry.blurb}</span>
+                </span>
+                <span className="ml-auto self-center text-slate-400" aria-hidden>
+                  →
+                </span>
+              </Link>
+            );
+          })}
+        </div>
+      </div>
+      <p className="text-center text-xs text-slate-500">
+        No account yet? Your teacher creates it — then sign in here with that email.
+      </p>
+    </div>
+  );
+}
+
+function ConsoleSignIn({
+  role,
+  config,
+  email,
+  setEmail,
+  error,
+  busy,
+  googleRef,
+  demoAccounts,
+  onSubmit,
+}: {
+  role: Console;
+  config: PublicConfig | null;
+  email: string;
+  setEmail: (value: string) => void;
+  error: string | null;
+  busy: boolean;
+  googleRef: RefObject<HTMLDivElement>;
+  demoAccounts: PublicConfig["demo_accounts"];
+  onSubmit: (value: string) => Promise<void>;
+}) {
+  const entry = CONSOLES[role];
+  return (
+    <div>
+      <div className="rounded-2xl border border-slate-200 bg-white p-6 shadow-sm sm:p-8">
+        <div className="flex items-center justify-between">
+          <div className="flex items-center gap-2">
+            <span
+              className={`grid h-8 w-8 place-items-center rounded-lg text-xs font-bold text-white ${
+                role === "teacher" ? "bg-indigo-600" : "bg-emerald-600"
+              }`}
+            >
+              {role === "teacher" ? "T" : "S"}
+            </span>
+            <h2 className="text-lg font-semibold text-slate-900">{entry.title}</h2>
+          </div>
+          <Link to="/login" className="text-xs font-medium text-slate-500 hover:text-slate-800">
+            Change console
+          </Link>
+        </div>
+        <p className="mt-1 text-sm text-slate-600">{entry.blurb}</p>
+        <ul className="mt-3 flex flex-wrap gap-2">
+          {entry.points.map((point) => (
+            <li
+              key={point}
+              className="rounded-full bg-slate-100 px-2.5 py-1 text-xs font-medium text-slate-600"
+            >
+              {point}
+            </li>
+          ))}
+        </ul>
+
+        {config?.google_client_id ? (
+          <div className="mt-6">
+            <div ref={googleRef} className="flex justify-center" />
+            {busy ? <p className="mt-3 text-center text-sm text-slate-500">Signing in…</p> : null}
+          </div>
+        ) : (
+          <div className="mt-6 space-y-4">
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                void onSubmit(email);
+              }}
+              className="space-y-3"
+            >
+              <label className="block text-sm font-medium text-slate-700" htmlFor="email">
+                Institute email
+              </label>
+              <input
+                id="email"
+                type="email"
+                autoComplete="email"
+                value={email}
+                onChange={(event) => setEmail(event.target.value)}
+                placeholder={`puneet.24BCE10851@${config?.allowed_domain ?? "vitbhopal.ac.in"}`}
+                className="w-full rounded-xl border border-slate-300 px-3 py-2.5 text-sm outline-none transition focus:border-indigo-500 focus:ring-2 focus:ring-indigo-100"
+              />
+              <button
+                type="submit"
+                disabled={busy}
+                className={`w-full rounded-xl px-4 py-2.5 text-sm font-semibold text-white transition disabled:opacity-60 ${
+                  role === "teacher"
+                    ? "bg-indigo-600 hover:bg-indigo-700"
+                    : "bg-emerald-600 hover:bg-emerald-700"
+                }`}
+              >
+                {busy ? "Signing in…" : `Open ${entry.title.toLowerCase()}`}
+              </button>
+            </form>
+
+            {demoAccounts.length ? (
+              <div className="rounded-xl bg-slate-50 p-3">
+                <p className="text-xs font-semibold uppercase tracking-wide text-slate-500">
+                  Demo accounts
+                </p>
+                <div className="mt-2 space-y-2">
+                  {demoAccounts.map((account) => (
+                    <button
+                      key={account.email}
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void onSubmit(account.email)}
+                      className="flex w-full items-center justify-between rounded-lg border border-slate-200 bg-white px-3 py-2 text-left text-xs transition hover:border-indigo-300 hover:bg-indigo-50 disabled:opacity-60"
+                    >
+                      <span className="font-medium text-slate-800">{account.label}</span>
+                      <span className="text-slate-500">{account.email}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+
+            <p className="text-xs text-slate-500">
+              Local sign-in is enabled because Google OAuth is not configured on this server. Set
+              <code className="mx-1 rounded bg-slate-100 px-1 py-0.5">GOOGLE_CLIENT_ID</code>
+              to switch to Google.
+            </p>
+          </div>
+        )}
+
+        {error ? (
+          <p className="mt-4 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</p>
+        ) : null}
+      </div>
+
+      <p className="mt-4 text-center text-xs text-slate-500">
+        {role === "student"
+          ? "Your login is created by your teacher — ask for the exact email on the class list."
+          : "Need a teacher login? Any teacher can create one from the Accounts page."}
+      </p>
     </div>
   );
 }

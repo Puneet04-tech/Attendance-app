@@ -22,6 +22,11 @@ export interface PublicConfig {
   demo_accounts: DemoAccount[];
 }
 
+export interface AccountLists {
+  teachers: User[];
+  students: User[];
+}
+
 export interface Course {
   id: number;
   code: string;
