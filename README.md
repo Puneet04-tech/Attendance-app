@@ -118,7 +118,7 @@ signed-in account *and* exist on the course roster before a scan is accepted.
 | GET    | `/api/sessions/{id}/attendance` | teacher | Counter snapshot (polling fallback)      |
 | GET    | `/api/sessions/{id}/scan-log`   | teacher | Audit trail of scan attempts             |
 | POST   | `/api/sessions/{id}/manual`     | teacher | Manual add/remove (audited)              |
-| GET    | `/api/sessions/{id}/export.xlsx`| teacher | Download the workbook                    |
+| GET    | `/api/sessions/{id}/export.xlsx`| teacher | Download the workbook, sorted by class roll |
 | WS     | `/api/sessions/{id}/live`       | teacher | Pushes counter + list when it changes    |
 | POST   | `/api/scan`                     | student | `{token, reg_no, device_id}` → idempotent |
 | GET    | `/api/me/attendance`            | student | History + percentage per course          |
@@ -288,7 +288,7 @@ api/
     regex_utils.py    institute email → registration number
     session_cache.py  cached session snapshot for the hot path
     ratelimit.py      per-user / per-IP counters
-    export.py         openpyxl workbook builder
+    export.py         openpyxl workbook builder (roll order: batch → stream → number)
     mailer.py         optional SMTP report
     seed.py           demo teacher, courses, 150-student roster
     routes/           auth, sessions (+ WebSocket, export, manual), scan, me

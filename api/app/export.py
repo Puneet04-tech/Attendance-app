@@ -12,6 +12,8 @@ from openpyxl import Workbook
 from openpyxl.styles import Alignment, Font, PatternFill
 from openpyxl.utils import get_column_letter
 
+from .regex_utils import reg_sort_key
+
 HEADERS = ["Reg No", "Name", "Email", "Time", "Status", "Method", "Flagged"]
 TIMESTAMP_FORMAT = "%Y-%m-%d %H:%M:%S"
 
@@ -34,13 +36,16 @@ def build_xlsx(session, course, rows: list[dict]) -> bytes:
         cell.font = _HEADER_FONT
         cell.alignment = Alignment(horizontal="left")
 
-    for row in rows:
+    # Batch (23 → 24 → 25 → 26), then stream alphabetically (BAI before BCE),
+    # then the number inside the stream. A teacher reads the sheet batch by
+    # batch, so the roll order matters more than scan time.
+    for row in sorted(rows, key=lambda item: reg_sort_key(item.get("reg_no"))):
         ws.append(
             [
                 row["reg_no"],
                 row.get("name", ""),
                 row.get("email", ""),
-                row.get("marked_at", "").replace("T", " ").replace("Z", "")[:19],
+                (row.get("marked_at") or "").replace("T", " ").replace("Z", "")[:19],
                 row.get("status", ""),
                 row.get("method", "qr"),
                 "yes" if row.get("flagged") else "no",

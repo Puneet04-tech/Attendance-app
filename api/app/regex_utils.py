@@ -63,6 +63,22 @@ def normalise_reg_no(reg_no: str) -> str | None:
     return candidate if REG_RE.match(candidate) else None
 
 
+def reg_sort_key(reg_no: str | None) -> tuple:
+    """Sort key used by the Excel export: batch, then stream, then number.
+
+    ``24BCE10851`` → batch ``24``, stream ``BCE``, number ``10851``. Comparisons
+    therefore group students by admission year first (23-batch, then 24, 25,
+    26), alphabetically by stream inside a batch (BAI before BCE), and
+    numerically inside a stream (10056 before 10059). Anything that is not a
+    registration number sorts last, alphabetically, so a stray row never lands
+    in the middle of a batch.
+    """
+    text = (reg_no or "").strip().upper()
+    if not REG_RE.match(text):
+        return (1, 0, "", 0, text)
+    return (0, int(text[:2]), text[2:5], int(text[5:]), text)
+
+
 def is_institute_email(email: str, domain: str = "vitbhopal.ac.in") -> bool:
     return email.strip().lower().endswith("@" + domain.lower())
 
