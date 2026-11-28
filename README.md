@@ -268,21 +268,26 @@ come from outside, which is what `.github/workflows/keep-alive.yml` does: a
 GitHub Actions schedule that calls `/api/health` every 10 minutes, from the same
 repository you already push to, with no account or secret to set up.
 
+- **It only runs 9:30 AM – 6:00 PM IST** (04:00–12:30 UTC), so the service is
+  awake for class hours and free to sleep overnight. Runs GitHub delays past
+  6:00 PM are skipped by an in-workflow IST check, so a late wake-up job does
+  not keep the instance up all evening. A manual **Run workflow** always pings.
 - Nothing to configure: the default target is `https://attendance-app-5jac.onrender.com`.
   For another URL, add a repository variable `APP_URL`
   (Settings → Secrets and variables → Actions → Variables).
 - Test it immediately from **Actions → Keep the free Render instance awake →
   Run workflow** instead of waiting for the cron.
 - It runs every 10 minutes, not 14: GitHub's scheduler is often a few minutes
-  late, and 14 + a delay can cross Render's 15-minute threshold. Change the
-  `cron:` line to `*/14 * * * *` if you prefer.
+  late, and 14 + a delay can cross Render's 15-minute threshold. Change both
+  `cron:` lines to `*/14` if you prefer.
+- The first request after 6:00 PM (or before 9:30 AM) pays Render's 30–60 s cold
+  start; the app itself is unchanged.
 - GitHub pauses scheduled workflows in a repository with no activity for 60
   days, and schedules can be delayed under load. If the app must never sleep,
   point a free uptime monitor (cron-job.org, UptimeRobot) at the same
   `/api/health` URL as a second pinger.
-- Staying awake all month uses ~744 of the 750 free instance hours. That is
-  fine for one service, but a second free service (or a heavy month) will hit
-  the cap — sleeping when nobody is using it is the cheaper default.
+- With the 9:30–6:00 window the service runs ~8.5 h a day, about 260 of the
+  750 free instance hours a month — plenty of headroom for the odd late scan.
 
 On any other Python host, build the frontend once and serve a single process:
 

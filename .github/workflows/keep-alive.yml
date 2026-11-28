@@ -5,12 +5,19 @@ name: Keep the free Render instance awake
 # it sleeps, so nothing *inside* the app can wake it — the ping has to come from
 # outside. This workflow is that outside ping.
 #
+# Awake only during class hours: 9:30 AM to 6:00 PM IST (UTC+5:30), which is
+# 04:00 to 12:30 UTC. Sleeping outside that window also keeps monthly instance
+# hours well under Render's 750-hour free cap.
+#
 # 10 minutes, not 14: GitHub's scheduler routinely runs a few minutes late, and
 # a 14-minute cadence plus a delay can cross Render's 15-minute threshold. If
-# you still want exactly every 14 minutes, change the cron below to "*/14".
+# you still want exactly every 14 minutes, change both cron lines to "*/14".
 on:
   schedule:
-    - cron: "*/10 * * * *"
+    # 09:30–11:50 IST
+    - cron: "*/10 4-11 * * *"
+    # 12:00–18:00 IST (the last slot, 12:30 UTC, is exactly 6:00 PM IST)
+    - cron: "0,10,20,30 12 * * *"
   # Lets you test it from the Actions tab without waiting for the schedule.
   workflow_dispatch:
 
@@ -26,7 +33,24 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 8
     steps:
+      # GitHub delays scheduled runs under load, so a run meant for 6:00 PM can
+      # start later. Skip it rather than keeping the service awake all evening.
+      # A manual run from the Actions tab always pings.
+      - name: Check the IST window
+        id: window
+        run: |
+          now=$((10#$(date -u +%H) * 60 + 10#$(date -u +%M) + 330))
+          ist=$((now % 1440))
+          echo "IST time is $(printf '%02d:%02d' $((ist / 60)) $((ist % 60)))"
+          if [ "${{ github.event_name }}" != "schedule" ] || { [ "$ist" -ge 570 ] && [ "$ist" -le 1080 ]; }; then
+            echo "in_window=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "outside 09:30–18:00 IST, skipping (Render may sleep)"
+            echo "in_window=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Ping /api/health
+        if: steps.window.outputs.in_window == 'true'
         env:
           # Set a repository variable APP_URL to override (Settings → Secrets
           # and variables → Actions → Variables). No secret is involved.
