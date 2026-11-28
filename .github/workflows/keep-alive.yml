@@ -1,0 +1,48 @@
+name: Keep the free Render instance awake
+
+# Render's free plan stops a service after 15 minutes without traffic, so the
+# first scan of a cold morning waits ~1 minute. The container is stopped while
+# it sleeps, so nothing *inside* the app can wake it — the ping has to come from
+# outside. This workflow is that outside ping.
+#
+# 10 minutes, not 14: GitHub's scheduler routinely runs a few minutes late, and
+# a 14-minute cadence plus a delay can cross Render's 15-minute threshold. If
+# you still want exactly every 14 minutes, change the cron below to "*/14".
+on:
+  schedule:
+    - cron: "*/10 * * * *"
+  # Lets you test it from the Actions tab without waiting for the schedule.
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: keep-alive
+  cancel-in-progress: false
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    timeout-minutes: 8
+    steps:
+      - name: Ping /api/health
+        env:
+          # Set a repository variable APP_URL to override (Settings → Secrets
+          # and variables → Actions → Variables). No secret is involved.
+          APP_URL: ${{ vars.APP_URL || 'https://attendance-app-5jac.onrender.com' }}
+        run: |
+          url="${APP_URL%/}/api/health"
+          echo "pinging $url"
+          for attempt in 1 2 3 4; do
+            if curl -fsS --max-time 120 --retry 2 --retry-delay 10 "$url" -o /tmp/health.json; then
+              echo "awake (attempt $attempt):"
+              cat /tmp/health.json
+              echo
+              exit 0
+            fi
+            echo "attempt $attempt failed, waiting 20s"
+            sleep 20
+          done
+          echo "::error::keep-alive could not reach $url"
+          exit 1

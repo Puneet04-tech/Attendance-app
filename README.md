@@ -259,6 +259,31 @@ Worth knowing on the free plan:
 - Render terminates TLS, so the in-app camera scanner works without any extra
   setup, and `--proxy-headers` keeps request URLs https.
 
+### Keeping the free instance awake (optional)
+
+Render stops a free service after ~15 minutes without traffic; the next request
+then waits 30–60 s. **The app cannot wake itself** — while it sleeps the
+container is stopped, so an in-process timer would never run. The ping has to
+come from outside, which is what `.github/workflows/keep-alive.yml` does: a
+GitHub Actions schedule that calls `/api/health` every 10 minutes, from the same
+repository you already push to, with no account or secret to set up.
+
+- Nothing to configure: the default target is `https://attendance-app-5jac.onrender.com`.
+  For another URL, add a repository variable `APP_URL`
+  (Settings → Secrets and variables → Actions → Variables).
+- Test it immediately from **Actions → Keep the free Render instance awake →
+  Run workflow** instead of waiting for the cron.
+- It runs every 10 minutes, not 14: GitHub's scheduler is often a few minutes
+  late, and 14 + a delay can cross Render's 15-minute threshold. Change the
+  `cron:` line to `*/14 * * * *` if you prefer.
+- GitHub pauses scheduled workflows in a repository with no activity for 60
+  days, and schedules can be delayed under load. If the app must never sleep,
+  point a free uptime monitor (cron-job.org, UptimeRobot) at the same
+  `/api/health` URL as a second pinger.
+- Staying awake all month uses ~744 of the 750 free instance hours. That is
+  fine for one service, but a second free service (or a heavy month) will hit
+  the cap — sleeping when nobody is using it is the cheaper default.
+
 On any other Python host, build the frontend once and serve a single process:
 
 ```bash
