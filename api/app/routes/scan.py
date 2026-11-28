@@ -14,6 +14,7 @@ Order of checks (cheapest and most decisive first):
 
 from __future__ import annotations
 
+import threading
 import time
 
 from fastapi import APIRouter, Depends, HTTPException, Request, status
@@ -41,6 +42,13 @@ from ..schemas import ScanIn
 from ..session_cache import session_snapshot
 
 router = APIRouter(prefix="/api", tags=["scan"])
+
+# SQLite allows exactly one writer, and 150 phones committing at once turn its
+# file lock into a 15-second convoy. Serialising the write inside the process
+# keeps the queue short. Postgres (production) needs no such lock.
+_SQLITE_WRITE_LOCK: threading.Lock | None = (
+    threading.Lock() if settings.database_url.startswith("sqlite") else None
+)
 
 
 def _insert_ignore(db: Session, values: dict) -> bool:
@@ -92,8 +100,14 @@ def scan(
     database stays unreachable does the student get a 503 asking for one more
     scan, never a 500.
     """
+    def attempt() -> dict:
+        if _SQLITE_WRITE_LOCK is None:
+            return _scan_once(body, request, user, db)
+        with _SQLITE_WRITE_LOCK:
+            return _scan_once(body, request, user, db)
+
     try:
-        return run_with_retry(lambda: _scan_once(body, request, user, db), reset=db.rollback)
+        return run_with_retry(attempt, reset=db.rollback)
     except DatabaseBusy:
         raise HTTPException(
             status.HTTP_503_SERVICE_UNAVAILABLE,

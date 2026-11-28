@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 import time
 
 import jwt
@@ -10,13 +12,19 @@ from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from sqlalchemy import func
 from sqlalchemy.orm import Session
 
+from .cache import get_cache
 from .config import settings
 from .db import get_db
 from .models import User
 from .regex_utils import extract_emp_id, extract_reg_no, normalise_emp_id
+from .resilience import run_with_retry
 
 ALGORITHM = "HS256"
 _bearer = HTTPBearer(auto_error=False)
+
+# A verified bearer token is remembered for half a minute. Scanning 150 phones
+# then costs 150 writes instead of 150 extra profile reads on the free database.
+USER_CACHE_TTL = 30
 
 
 # --------------------------------------------------------------------------- tokens
@@ -51,6 +59,33 @@ def user_from_token(token: str, db: Session) -> User | None:
     return db.get(User, user_id)
 
 
+def _cache_key(token: str) -> str:
+    return "auth:" + hashlib.sha256(token.encode()).hexdigest()[:32]
+
+
+def _payload(user: User) -> dict:
+    return {
+        "id": user.id,
+        "email": user.email,
+        "name": user.name,
+        "role": user.role,
+        "reg_no": user.reg_no,
+        "emp_id": user.emp_id,
+    }
+
+
+def _from_payload(data: dict) -> User:
+    """Rebuild a read-only copy; every column it needs is already loaded."""
+    return User(
+        id=data["id"],
+        email=data["email"],
+        name=data["name"],
+        role=data["role"],
+        reg_no=data["reg_no"],
+        emp_id=data["emp_id"],
+    )
+
+
 # ------------------------------------------------------------------------ dependencies
 def current_user(
     credentials: HTTPAuthorizationCredentials | None = Depends(_bearer),
@@ -58,9 +93,23 @@ def current_user(
 ) -> User:
     if credentials is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Not authenticated")
-    user = user_from_token(credentials.credentials, db)
+
+    token = credentials.credentials
+    cache = get_cache()
+    key = _cache_key(token)
+    cached = cache.get(key)
+    if cached:
+        try:
+            return _from_payload(json.loads(cached))
+        except (json.JSONDecodeError, KeyError):  # pragma: no cover - corrupt entry
+            cache.delete(key)
+
+    # A burst that exhausts the pool must not turn into a 500 before the
+    # endpoint's own retry even starts.
+    user = run_with_retry(lambda: user_from_token(token, db), reset=db.rollback)
     if user is None:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "Session expired, sign in again")
+    cache.set(key, json.dumps(_payload(user)), USER_CACHE_TTL)
     return user
 
 

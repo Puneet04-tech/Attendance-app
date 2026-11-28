@@ -77,6 +77,20 @@ def test_scan_answers_503_instead_of_500_when_the_database_stays_down(
     assert "scan" in response.json()["detail"].lower()
 
 
+def test_one_network_can_sign_in_a_whole_lab():
+    """150 students behind one campus address must not be throttled out."""
+    from app.config import settings
+    from app.ratelimit import enforce
+
+    assert settings.login_rate_per_minute >= 150
+    for _ in range(150):
+        enforce(
+            "login:ip:lab-test",
+            settings.login_rate_per_minute,
+            message="Too many sign-ins from this network — wait a minute and try again.",
+        )
+
+
 def test_retry_budget_is_bounded():
     from app.resilience import DatabaseBusy, run_with_retry
 

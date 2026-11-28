@@ -80,6 +80,7 @@ class Settings:
     demo_seed: bool
     scan_rate_per_minute: int
     scan_ip_rate_per_minute: int
+    login_rate_per_minute: int
     live_token_rate_per_minute: int
     smtp_host: str
     smtp_port: int
@@ -117,6 +118,9 @@ class Settings:
             # A whole classroom often shares one campus/carrier NAT address,
             # so the per-IP limit must clear a 150-student burst with retries.
             scan_ip_rate_per_minute=_int("SCAN_IP_RATE_PER_MINUTE", 3000),
+            # A lab full of students behind one campus/CGNAT address all signs
+            # in within the same minute; the old 60/min locked the room out.
+            login_rate_per_minute=_int("LOGIN_RATE_PER_MINUTE", 300),
             live_token_rate_per_minute=_int("LIVE_TOKEN_RATE_PER_MINUTE", 600),
             smtp_host=_str("SMTP_HOST"),
             smtp_port=_int("SMTP_PORT", 587),

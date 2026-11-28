@@ -50,7 +50,11 @@ def dev_login(body: schemas.DevLoginIn, request: Request, db: Session = Depends(
     """Local-only sign-in. Enabled while Google OAuth is not configured."""
     if not settings.dev_auth:
         raise HTTPException(status.HTTP_403_FORBIDDEN, "Dev sign-in is disabled")
-    enforce(f"devlogin:ip:{client_ip(request)}", 60)
+    enforce(
+        f"devlogin:ip:{client_ip(request)}",
+        settings.login_rate_per_minute,
+        message="Too many sign-ins from this network — wait a minute and try again.",
+    )
     user = ensure_user(db, body.email, emp_id=body.emp_id)
     return {
         "access_token": create_access_token(user),
@@ -61,7 +65,11 @@ def dev_login(body: schemas.DevLoginIn, request: Request, db: Session = Depends(
 
 @router.post("/auth/google")
 def google_login(body: schemas.GoogleLoginIn, request: Request, db: Session = Depends(get_db)) -> dict:
-    enforce(f"google:ip:{client_ip(request)}", 60)
+    enforce(
+        f"google:ip:{client_ip(request)}",
+        settings.login_rate_per_minute,
+        message="Too many sign-ins from this network — wait a minute and try again.",
+    )
     claims = verify_google_credential(body.credential)
     email = (claims.get("email") or "").lower()
     if not email:

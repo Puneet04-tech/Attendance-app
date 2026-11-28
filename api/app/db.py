@@ -18,18 +18,20 @@ def _engine_kwargs() -> dict:
         # SQLite allows a single writer, so a burst queues on the file. Fail
         # fast (short timeouts) and let the scan endpoint retry instead of
         # holding a pooled connection for 30 s while 150 phones wait.
+        # One connection per request thread (Uvicorn runs 40): a thread that
+        # waits for a connection while holding one is how a burst deadlocks.
         return {
             "connect_args": {"check_same_thread": False, "timeout": 15.0},
-            "pool_size": 10,
-            "max_overflow": 20,
-            "pool_timeout": 8,
+            "pool_size": 40,
+            "max_overflow": 10,
+            "pool_timeout": 10,
         }
     # One pooled connection per request thread (Uvicorn runs 40), so a cold
     # classroom burst never waits on the pool. LIFO keeps idle connections from
     # piling up, which matters for a serverless Postgres that autosuspends.
     return {
-        "pool_size": 15,
-        "max_overflow": 25,
+        "pool_size": 20,
+        "max_overflow": 20,
         "pool_timeout": 5,
         "pool_recycle": 1800,
         "pool_pre_ping": True,

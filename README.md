@@ -168,6 +168,7 @@ All settings are environment variables (see `.env.example`). The ones that matte
 | `QR_STEP_SECONDS`       | `5`                          | QR rotation period                           |
 | `QR_VALID_STEPS`        | `4`                          | 5 s on screen, 20 s accepted (burst grace)    |
 | `SCAN_IP_RATE_PER_MINUTE` | `3000`                     | One class often shares one NAT address       |
+| `LOGIN_RATE_PER_MINUTE` | `300`                        | Sign-ins per IP; a lab shares one address    |
 | `LATE_AFTER_MINUTES`    | `10`                         | Default cutoff, overridable per session      |
 | `SMTP_*`, `EMAIL_FROM`  | unset                        | Enables the email report; export works regardless |
 

@@ -12,7 +12,7 @@ from pathlib import Path
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, HTMLResponse, JSONResponse
-from sqlalchemy.exc import OperationalError
+from sqlalchemy.exc import OperationalError, TimeoutError as PoolTimeoutError
 
 from . import __version__
 from .config import settings
@@ -84,6 +84,15 @@ async def database_unavailable(_request: Request, exc: Exception) -> JSONRespons
     )
 
 
+@app.exception_handler(PoolTimeoutError)
+async def pool_exhausted(_request: Request, exc: Exception) -> JSONResponse:
+    """No free pooled connection is a load spike, not a bug: still a 503."""
+    logger.warning("Connection pool exhausted: %s", exc)
+    return JSONResponse(
+        {"detail": BUSY_DETAIL}, status_code=503, headers={"Retry-After": "2"}
+    )
+
+
 @app.get("/api/health", tags=["meta"])
 def health() -> dict:
     return {
@@ -93,6 +102,7 @@ def health() -> dict:
         "cache": "redis" if settings.redis_url else "memory",
         "step_seconds": settings.step_seconds,
         "valid_steps": settings.valid_steps,
+        "login_rate_per_minute": settings.login_rate_per_minute,
         "dev_auth": settings.dev_auth,
         "google_configured": bool(settings.google_client_id),
     }
