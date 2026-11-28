@@ -508,7 +508,10 @@ def _live_snapshot(db: Session, session_id: str) -> dict:
         return {"gone": True}
     counts = attendance_counts(db, session_id)
     rows = attendance_rows(db, session_id)
-    signature = f"{sess.status}:{counts['marked']}:{counts['flagged']}:{rows[-1]['id'] if rows else 0}"
+    # Rows are in roll order, so "the last one" is not the newest: use the
+    # highest id to notice an added or removed mark.
+    newest_id = max((row["id"] for row in rows), default=0)
+    signature = f"{sess.status}:{counts['marked']}:{counts['flagged']}:{newest_id}"
     return {
         "signature": signature,
         "payload": {

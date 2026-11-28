@@ -101,6 +101,16 @@ so `...@vitbhopal.ac.in.evil.com`, a missing `@`, a wrong domain or too few digi
 are all rejected instead of guessed. The extracted value must also match the
 signed-in account *and* exist on the course roster before a scan is accepted.
 
+The stream part is any three letters (BAI, BCE, BCY, MIP, …) and the year part
+is any two digits, so a new branch or a new admission batch needs no code
+change. Case never creates a second student: `24bce10851` and `24BCE10851` are
+the same account and the same row.
+
+Lists built from attendance — the teacher's marked-student table, the live feed
+and the `.xlsx` export — are sorted like the class register: batch year first
+(23 → 24 → 25 → 26), then stream alphabetically inside the batch, then the
+registration number numerically.
+
 ## API
 
 | Method | Endpoint                        | Role    | Purpose                                  |

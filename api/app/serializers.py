@@ -6,6 +6,7 @@ from sqlalchemy import func
 from sqlalchemy.orm import Session
 
 from .models import Attendance, ClassSession, Course, Enrollment, SessionRoster, User, to_iso
+from .regex_utils import reg_sort_key
 
 
 def user_out(user: User) -> dict:
@@ -42,7 +43,7 @@ def attendance_rows(db: Session, session_id: str) -> list[dict]:
         db.query(Attendance, User)
         .outerjoin(User, User.reg_no == Attendance.reg_no)
         .filter(Attendance.session_id == session_id)
-        .order_by(Attendance.marked_at.asc())
+        .order_by(Attendance.reg_no.asc())
         .all()
     )
     result = []
@@ -59,6 +60,9 @@ def attendance_rows(db: Session, session_id: str) -> list[dict]:
                 "flagged": bool(record.flagged),
             }
         )
+    # The teacher's list, the live feed and the workbook all read like the class
+    # register: batch (23 → 24 → 25 → 26), then stream, then number.
+    result.sort(key=lambda row: reg_sort_key(row["reg_no"]))
     return result
 
 
