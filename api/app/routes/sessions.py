@@ -4,6 +4,7 @@ Excel export and the end-of-session report."""
 from __future__ import annotations
 
 import asyncio
+import logging
 import secrets
 import time
 from uuid import uuid4
@@ -35,6 +36,8 @@ from ..regex_utils import normalise_reg_no, split_student_refs
 from ..schemas import CourseCreateIn, ManualAttendanceIn, SessionCreateIn, StudentsIn
 from ..serializers import attendance_counts, attendance_rows, course_out, session_out
 from ..session_cache import invalidate
+
+logger = logging.getLogger("attendance")
 
 router = APIRouter(prefix="/api", tags=["teacher"])
 
@@ -501,43 +504,91 @@ def export_session(
 
 
 # ---------------------------------------------------------------------- live feed
+# The teacher screen polls once a second for the whole lesson. Two rules keep
+# that one screen from taking the class down with it, because this API runs as
+# a single Uvicorn process:
+#   1. a poll must never run on the event loop - a slow query there stalls every
+#      student's scan request, not just the teacher's counter;
+#   2. a poll must never hold a pooled connection while it sleeps - a socket
+#      that keeps one checked out starves the 40-slot pool the scans share.
+MAX_LIVE_SOCKETS = 32
+_live_sockets = 0
+
+
 def _live_snapshot(db: Session, session_id: str) -> dict:
     db.expire_all()
     sess = db.get(ClassSession, session_id)
     if sess is None:
         return {"gone": True}
-    counts = attendance_counts(db, session_id)
-    rows = attendance_rows(db, session_id)
+    # One builder for the session, its counts and its rows: asking
+    # attendance_counts again here would double every poll's query count.
+    payload = session_out(db, sess, with_rows=True)
+    rows = payload.pop("attendance")
     # Rows are in roll order, so "the last one" is not the newest: use the
     # highest id to notice an added or removed mark.
     newest_id = max((row["id"] for row in rows), default=0)
-    signature = f"{sess.status}:{counts['marked']}:{counts['flagged']}:{newest_id}"
-    return {
-        "signature": signature,
-        "payload": {
-            "status": sess.status,
-            "enrolled": session_out(db, sess)["enrolled"],
-            **counts,
-            "attendance": rows,
-        },
-    }
+    signature = f"{payload['status']}:{payload['marked']}:{payload['flagged']}:{newest_id}"
+    return {"signature": signature, "payload": {**payload, "attendance": rows}}
+
+
+def _live_snapshot_isolated(session_id: str) -> dict:
+    """Poll on a short-lived session, so the connection returns to the pool."""
+    db = SessionLocal()
+    try:
+        return _live_snapshot(db, session_id)
+    finally:
+        db.close()
+
+
+def _live_viewer_allowed(token: str, session_id: str) -> bool:
+    """Authorise the socket without keeping its database session open."""
+    db = SessionLocal()
+    try:
+        user = user_from_token(token, db)
+        if user is None or user.role != "teacher":
+            return False
+        sess = db.get(ClassSession, session_id)
+        return sess is not None and sess.teacher_id == user.id
+    finally:
+        db.close()
 
 
 @router.websocket("/sessions/{session_id}/live")
 async def live_feed(websocket: WebSocket, session_id: str, token: str | None = Query(default=None)):
     """Push the live counter and list to the teacher, at most once per second."""
-    db = SessionLocal()
-    try:
-        user = user_from_token(token or "", db)
-        sess = db.get(ClassSession, session_id)
-        if user is None or user.role != "teacher" or sess is None or sess.teacher_id != user.id:
-            await websocket.close(code=4403)
-            return
+    global _live_sockets
 
+    if _live_sockets >= MAX_LIVE_SOCKETS:
+        # A reconnect storm must not be able to drain the pool the scans need.
+        await websocket.close(code=1013)
+        return
+
+    allowed = await asyncio.to_thread(_live_viewer_allowed, token or "", session_id)
+    if not allowed:
+        await websocket.close(code=4403)
+        return
+
+    _live_sockets += 1
+    try:
         await websocket.accept()
         last_signature: str | None = None
+        failures = 0
         while True:
-            snapshot = _live_snapshot(db, session_id)
+            try:
+                snapshot = await asyncio.to_thread(_live_snapshot_isolated, session_id)
+                failures = 0
+            except Exception:  # a database hiccup must not blank the counter
+                failures += 1
+                logger.warning(
+                    "Live feed poll failed (%s in a row) for session %s",
+                    failures,
+                    session_id,
+                )
+                if failures >= 30:
+                    break
+                await asyncio.sleep(1.0)
+                continue
+
             if snapshot.get("gone"):
                 await websocket.send_json({"type": "ended", "reason": "session deleted"})
                 break
@@ -547,10 +598,20 @@ async def live_feed(websocket: WebSocket, session_id: str, token: str | None = Q
                 await websocket.send_json({"type": "live", **snapshot["payload"]})
             else:
                 await websocket.send_json({"type": "ping"})
+
+            if snapshot["payload"]["status"] != "live":
+                # The final state has been delivered: stop polling a finished class.
+                break
             await asyncio.sleep(1.0)
     except WebSocketDisconnect:
         pass
     except Exception:  # pragma: no cover - client vanished mid-send
-        pass
+        logger.exception("Live feed for session %s ended unexpectedly", session_id)
     finally:
-        db.close()
+        _live_sockets -= 1
+        try:
+            # Always close: a feed that stops without a close frame leaves the
+            # browser (and any proxy) hanging on a dead connection.
+            await websocket.close()
+        except Exception:  # pragma: no cover - already closed by the client
+            pass
